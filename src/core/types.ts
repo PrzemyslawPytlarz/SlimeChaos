@@ -1,5 +1,5 @@
 export const MAX_PLAYERS = 16;
-import type { CosmeticHatId } from './cosmetics';
+import type { CosmeticHatId, EyeStyleId } from './cosmetics';
 
 export type PlayerId = number;
 
@@ -235,6 +235,7 @@ export interface PlayerSlotConfig {
   input: InputSlotType;
   colorIndex?: number;
   hatId?: CosmeticHatId;
+  eyeId?: EyeStyleId;
 }
 
 export type ChaosCategory =

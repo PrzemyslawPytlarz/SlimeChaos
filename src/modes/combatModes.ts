@@ -33,11 +33,20 @@ export class OneShotMode extends BaseGameMode {
     const yaw = player.getFacingYaw();
     const dx = Math.sin(yaw);
     const dz = Math.cos(yaw);
+    const spawnX = pos.x + dx * 0.58;
+    const spawnY = pos.y + 0.15;
+    const spawnZ = pos.z + dz * 0.58;
+    if (ctx.arena.hitsObstacle(spawnX, spawnY, spawnZ, 0.18)) {
+      ctx.entities.spawnShockwave(spawnX, Math.max(0.15, spawnY), spawnZ, 0.85, player.colorHex);
+      ctx.audio.playBump();
+      player.triggerSquash(0.18);
+      return true;
+    }
     ctx.entities.spawnProjectile({
       ownerId: player.id,
-      x: pos.x + dx * 0.85,
-      y: pos.y + 0.15,
-      z: pos.z + dz * 0.85,
+      x: spawnX,
+      y: spawnY,
+      z: spawnZ,
       vx: dx * 16.5,
       vz: dz * 16.5,
       colorHex: player.colorHex,
@@ -88,10 +97,17 @@ export class DodgeballMode extends BaseGameMode {
       p.holdingItem = null;
       p.setHatType('none');
     }
-    // Spawn 3 initial balls in the middle line
-    ctx.entities.spawnDodgeballPickup(0, 0.7, 0);
-    ctx.entities.spawnDodgeballPickup(-2.6, 0.7, 0);
-    ctx.entities.spawnDodgeballPickup(2.6, 0.7, 0);
+    // Spawn 3 initial balls cleanly above solid ground
+    for (const [bx, bz] of [
+      [0, 0],
+      [-2.6, 0],
+      [2.6, 0],
+    ]) {
+      const gy = ctx.arena.getSafeGroundHeightAt(bx, bz);
+      if (gy > -20) {
+        ctx.entities.spawnDodgeballPickup(bx, Math.max(0.65, gy + 0.65), bz);
+      }
+    }
     ctx.setModeStatus(null);
   }
 
@@ -103,7 +119,10 @@ export class DodgeballMode extends BaseGameMode {
       this.spawnTimer = 0;
       const rx = (Math.random() - 0.5) * 8;
       const rz = (Math.random() - 0.5) * 8;
-      ctx.entities.spawnDodgeballPickup(rx, 0.7, rz);
+      const gy = ctx.arena.getSafeGroundHeightAt(rx, rz);
+      if (gy > -20) {
+        ctx.entities.spawnDodgeballPickup(rx, Math.max(0.65, gy + 0.65), rz);
+      }
     }
 
     // Pick up dodgeballs on contact
@@ -128,14 +147,33 @@ export class DodgeballMode extends BaseGameMode {
     const yaw = player.getFacingYaw();
     const dx = Math.sin(yaw);
     const dz = Math.cos(yaw);
+    let spawnX = pos.x + dx * 0.68;
+    const spawnY = pos.y + 0.2;
+    let spawnZ = pos.z + dz * 0.68;
+    let vx = dx * 13.0;
+    let vz = dz * 13.0;
+
+    // If thrown point-blank into a wall/pillar/crate/bumper, bounce immediately off its surface
+    const obs = ctx.arena.resolveObstacleCollision(spawnX, spawnY, spawnZ, 0.38);
+    if (obs.hit) {
+      spawnX = obs.x;
+      spawnZ = obs.z;
+      const dot = vx * obs.nx + vz * obs.nz;
+      if (dot < 0) {
+        vx = (vx - 2 * dot * obs.nx) * 0.94;
+        vz = (vz - 2 * dot * obs.nz) * 0.94;
+      }
+      ctx.entities.spawnShockwave(spawnX, Math.max(0.18, spawnY), spawnZ, 0.7, 0xff6b6b);
+      ctx.audio.playBump();
+    }
 
     ctx.entities.spawnProjectile({
       ownerId: player.id,
-      x: pos.x + dx * 0.9,
-      y: pos.y + 0.2,
-      z: pos.z + dz * 0.9,
-      vx: dx * 13.0,
-      vz: dz * 13.0,
+      x: spawnX,
+      y: spawnY,
+      z: spawnZ,
+      vx,
+      vz,
       colorHex: 0xff3b30,
       radius: 0.42,
       lethal: true,
@@ -226,7 +264,7 @@ export class KingOfTheRingMode extends BaseGameMode {
     player.triggerSquash(0.28);
 
     for (const other of ctx.getAlivePlayers()) {
-      if (other.id === player.id) continue;
+      if (other.id === player.id || ctx.areTeammates(player.id, other.id)) continue;
       const op = other.getPosition();
       const dx = op.x - pos.x;
       const dz = op.z - pos.z;
@@ -260,6 +298,7 @@ export class BossRaidMode extends BaseGameMode {
     showStandings: true,
     gridType: 'none',
     allowRespawn: false,
+    supportsTeamVariant: false,
     accentColor: '#2B3A67',
     create: () => new BossRaidMode(),
   };
@@ -332,11 +371,20 @@ export class BossRaidMode extends BaseGameMode {
     const yaw = player.getFacingYaw();
     const dx = Math.sin(yaw);
     const dz = Math.cos(yaw);
+    const spawnX = pos.x + dx * 0.62;
+    const spawnY = pos.y + 0.15;
+    const spawnZ = pos.z + dz * 0.62;
+    if (ctx.arena.hitsObstacle(spawnX, spawnY, spawnZ, 0.22)) {
+      ctx.entities.spawnShockwave(spawnX, Math.max(0.15, spawnY), spawnZ, 0.85, 0x00f5d4);
+      ctx.audio.playBump();
+      player.triggerSquash(0.16);
+      return true;
+    }
     ctx.entities.spawnProjectile({
       ownerId: player.id,
-      x: pos.x + dx * 0.85,
-      y: pos.y + 0.15,
-      z: pos.z + dz * 0.85,
+      x: spawnX,
+      y: spawnY,
+      z: spawnZ,
       vx: dx * 14.5,
       vz: dz * 14.5,
       colorHex: 0x00f5d4,

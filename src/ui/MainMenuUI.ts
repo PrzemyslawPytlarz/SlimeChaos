@@ -7,7 +7,6 @@ export interface MainMenuActions {
   onJoinOnline: () => void;
   onOpenCodex: () => void;
   onOpenSettings: () => void;
-  onOpenDevPanel: () => void;
 }
 
 export class MainMenuUI {
@@ -20,7 +19,7 @@ export class MainMenuUI {
     container.innerHTML = `
       <div class="screen">
         <div class="menu-card">
-          <h1 class="game-logo">Chaos Cards<br/>Party</h1>
+          <h1 class="game-logo">Slime Chaos</h1>
           <p class="game-tagline">${t('menu.tagline')}</p>
 
           <div class="menu-actions">
@@ -33,7 +32,6 @@ export class MainMenuUI {
               <button class="btn btn-md btn-cyan" data-action="codex">${t('menu.codex')}</button>
               <button class="btn btn-md btn-white" data-action="settings">${t('menu.settings')}</button>
             </div>
-            <button class="btn btn-sm btn-gold" data-action="dev">${t('menu.devSandbox')}</button>
           </div>
 
           <div class="tag-row" style="justify-content:center; margin-top:4px;">
@@ -67,10 +65,6 @@ export class MainMenuUI {
     });
     container.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
       this.actions.onOpenSettings();
-    });
-    container.querySelector('[data-action="dev"]')?.addEventListener('click', () => {
-      this.match.audio.playUiClick();
-      this.actions.onOpenDevPanel();
     });
   }
 }

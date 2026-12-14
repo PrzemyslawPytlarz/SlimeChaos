@@ -24,6 +24,7 @@ interface ProjectileEntity {
   life: number;
   age: number;
   bouncesLeft: number;
+  obstacleMode: 'bounce' | 'destroy';
   kind: 'laser' | 'blast' | 'dodgeball';
 }
 
@@ -160,6 +161,7 @@ export class ArenaEntities implements ArenaEntitiesView {
     damage?: number;
     life: number;
     bounces?: number;
+    obstacleMode?: 'bounce' | 'destroy';
     kind: 'laser' | 'blast' | 'dodgeball';
   }): void {
     const geo =
@@ -199,6 +201,8 @@ export class ArenaEntities implements ArenaEntitiesView {
       life: opts.life,
       age: 0,
       bouncesLeft: opts.bounces ?? 0,
+      obstacleMode:
+        opts.obstacleMode ?? (opts.kind === 'dodgeball' || (opts.bounces ?? 0) > 0 ? 'bounce' : 'destroy'),
       kind: opts.kind,
     });
   }
@@ -761,64 +765,198 @@ export class ArenaEntities implements ArenaEntitiesView {
       const pr = this.projectiles[i];
       pr.age += dt;
       pr.life -= dt;
-      pr.x += pr.vx * dt;
-      pr.z += pr.vz * dt;
-
-      // Edge bouncing for dodgeballs
+      const prevX = pr.x;
+      const prevZ = pr.z;
       const limit = ctx.arena.halfExtent + 0.4;
-      if (pr.bouncesLeft > 0) {
-        if (Math.abs(pr.x) > limit) {
-          pr.vx = -pr.vx;
-          pr.x = Math.sign(pr.x) * limit;
-          pr.bouncesLeft--;
-          ctx.audio.playBump();
-        }
-        if (Math.abs(pr.z) > limit) {
-          pr.vz = -pr.vz;
-          pr.z = Math.sign(pr.z) * limit;
-          pr.bouncesLeft--;
-          ctx.audio.playBump();
-        }
-      }
-      pr.mesh.position.set(pr.x, pr.y, pr.z);
-
       let hit = false;
-      for (const p of ctx.getAlivePlayers()) {
-        if (p.id === pr.ownerId && pr.age < 0.25) continue;
-        if (p.movementLocked) continue;
-        const pos = p.getPosition();
-        const dist = Math.hypot(pos.x - pr.x, pos.z - pr.z);
-        if (dist <= pr.radius + 0.45 * p.scaleMultiplier && Math.abs(pos.y - pr.y) < 0.95 * p.scaleMultiplier) {
-          if (pr.kind === 'blast') {
-            // Boss Raid hunter blast damages boss only
-            if (p.role === 'boss') {
-              p.health = Math.max(0, p.health - pr.damage);
-              p.triggerSquash(0.24);
-              const owner = ctx.getPlayer(pr.ownerId);
-              if (owner) owner.score += pr.damage;
+
+      if (pr.obstacleMode === 'bounce') {
+        // Substepped movement + bounce resolution against all solid 3D arena obstacles & landed falling blocks
+        const obsRad = pr.radius * 0.92;
+        const vMargin = Math.min(obsRad * 0.45, 0.2);
+        const steps = 3;
+        const subDt = dt / steps;
+        let bouncedObstacle = false;
+
+        for (let s = 0; s < steps; s++) {
+          pr.x += pr.vx * subDt;
+          pr.z += pr.vz * subDt;
+
+          // Edge bouncing for bouncing projectiles
+          if (pr.bouncesLeft > 0) {
+            if (Math.abs(pr.x) > limit) {
+              pr.vx = -pr.vx;
+              pr.x = Math.sign(pr.x) * limit;
+              pr.bouncesLeft--;
               ctx.audio.playBump();
-              hit = true;
-              break;
             }
-          } else if (pr.lethal) {
-            if (p.shieldTimer > 0 || p.bubbleShieldActive) {
-              if (p.bubbleShieldActive && p.shieldTimer <= 0) {
-                p.bubbleShieldActive = false;
+            if (Math.abs(pr.z) > limit) {
+              pr.vz = -pr.vz;
+              pr.z = Math.sign(pr.z) * limit;
+              pr.bouncesLeft--;
+              ctx.audio.playBump();
+            }
+          }
+
+          // Arena static walls/pedestals/platforms, moving platforms, crates, and bumpers
+          const res = ctx.arena.resolveObstacleCollision(pr.x, pr.y, pr.z, obsRad);
+          let nx = res.hit ? res.nx : 0;
+          let nz = res.hit ? res.nz : 0;
+          let hitObs = res.hit;
+          if (res.hit) {
+            pr.x = res.x;
+            pr.z = res.z;
+          }
+
+          // Landed falling blocks
+          for (const fb of this.fallingBlocks) {
+            if (!fb.landed) continue;
+            if (pr.y + vMargin <= 0 || pr.y - vMargin >= fb.h) continue;
+            const minX = fb.x - fb.w * 0.5;
+            const maxX = fb.x + fb.w * 0.5;
+            const minZ = fb.z - fb.d * 0.5;
+            const maxZ = fb.z + fb.d * 0.5;
+            const cx = Math.max(minX, Math.min(maxX, pr.x));
+            const cz = Math.max(minZ, Math.min(maxZ, pr.z));
+            const dx = pr.x - cx;
+            const dz = pr.z - cz;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < obsRad * obsRad) {
+              hitObs = true;
+              if (dSq > 0.000001) {
+                const d = Math.sqrt(dSq);
+                const push = obsRad - d;
+                const pnx = dx / d;
+                const pnz = dz / d;
+                pr.x += pnx * push;
+                pr.z += pnz * push;
+                nx += pnx;
+                nz += pnz;
+              } else {
+                const penL = pr.x - minX;
+                const penR = maxX - pr.x;
+                const penB = pr.z - minZ;
+                const penF = maxZ - pr.z;
+                const m = Math.min(penL, penR, penB, penF);
+                if (m === penL) {
+                  pr.x = minX - obsRad;
+                  nx -= 1;
+                } else if (m === penR) {
+                  pr.x = maxX + obsRad;
+                  nx += 1;
+                } else if (m === penB) {
+                  pr.z = minZ - obsRad;
+                  nz -= 1;
+                } else {
+                  pr.z = maxZ + obsRad;
+                  nz += 1;
+                }
               }
-              ctx.audio.playShield();
-              hit = true;
-              break;
             }
-            ctx.eliminatePlayer(p.id, pr.ownerId, pr.kind === 'dodgeball' ? 'Dodgeball Hit' : 'Laser Shot');
+          }
+
+          if (hitObs) {
+            const nLen = Math.hypot(nx, nz);
+            if (nLen > 0.0001) {
+              nx /= nLen;
+              nz /= nLen;
+              const dot = pr.vx * nx + pr.vz * nz;
+              if (dot < 0) {
+                pr.vx = (pr.vx - 2 * dot * nx) * 0.94;
+                pr.vz = (pr.vz - 2 * dot * nz) * 0.94;
+                if (pr.kind === 'laser') {
+                  pr.mesh.rotation.y = Math.atan2(pr.vx, pr.vz);
+                }
+                if (!bouncedObstacle) {
+                  bouncedObstacle = true;
+                  this.spawnShockwave(pr.x, Math.max(0.18, pr.y), pr.z, 0.7, pr.colorHex);
+                  ctx.audio.playBump();
+                }
+              }
+            }
+          }
+        }
+      } else {
+        // Every non-bouncing projectile (laser, boss-raid blast, etc.) collides & shatters against obstacles
+        pr.x += pr.vx * dt;
+        pr.z += pr.vz * dt;
+
+        const obsRad = pr.radius * 0.72;
+        const steps = 2;
+        for (let s = 1; s <= steps; s++) {
+          const frac = s / steps;
+          const sx = prevX + (pr.x - prevX) * frac;
+          const sz = prevZ + (pr.z - prevZ) * frac;
+          let blocked = ctx.arena.hitsObstacle(sx, pr.y, sz, obsRad);
+          if (!blocked) {
+            for (const fb of this.fallingBlocks) {
+              if (!fb.landed) continue;
+              if (
+                Math.abs(sx - fb.x) < fb.w * 0.5 + obsRad &&
+                Math.abs(sz - fb.z) < fb.d * 0.5 + obsRad &&
+                pr.y >= -obsRad &&
+                pr.y <= fb.h + obsRad
+              ) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (blocked) {
+            pr.x = sx;
+            pr.z = sz;
+            this.spawnShockwave(sx, Math.max(0.15, pr.y), sz, 0.85, pr.colorHex);
+            ctx.audio.playBump();
             hit = true;
             break;
           }
         }
       }
 
+      pr.mesh.position.set(pr.x, pr.y, pr.z);
+
+      if (!hit) {
+        for (const p of ctx.getAlivePlayers()) {
+          if (p.id === pr.ownerId && pr.age < 0.25) continue;
+          if (p.id !== pr.ownerId && ctx.areTeammates(pr.ownerId, p.id)) continue;
+          if (p.movementLocked) continue;
+          const pos = p.getPosition();
+          const dist = Math.hypot(pos.x - pr.x, pos.z - pr.z);
+          if (dist <= pr.radius + 0.45 * p.scaleMultiplier && Math.abs(pos.y - pr.y) < 0.95 * p.scaleMultiplier) {
+            if (pr.kind === 'blast') {
+              // Boss Raid hunter blast damages boss only
+              if (p.role === 'boss') {
+                p.health = Math.max(0, p.health - pr.damage);
+                p.triggerSquash(0.24);
+                const owner = ctx.getPlayer(pr.ownerId);
+                if (owner) owner.score += pr.damage;
+                ctx.audio.playBump();
+                hit = true;
+                break;
+              }
+            } else if (pr.lethal) {
+              if (p.shieldTimer > 0 || p.bubbleShieldActive) {
+                if (p.bubbleShieldActive && p.shieldTimer <= 0) {
+                  p.bubbleShieldActive = false;
+                }
+                ctx.audio.playShield();
+                hit = true;
+                break;
+              }
+              ctx.eliminatePlayer(p.id, pr.ownerId, pr.kind === 'dodgeball' ? 'Dodgeball Hit' : 'Laser Shot');
+              hit = true;
+              break;
+            }
+          }
+        }
+      }
+
       if (hit || pr.life <= 0 || Math.abs(pr.x) > limit + 5 || Math.abs(pr.z) > limit + 5) {
         if (pr.kind === 'dodgeball' && !hit && Math.abs(pr.x) <= limit && Math.abs(pr.z) <= limit) {
-          this.spawnDodgeballPickup(pr.x, 0.7, pr.z);
+          const groundY = ctx.arena.getSafeGroundHeightAt(pr.x, pr.z);
+          if (groundY > -20) {
+            this.spawnDodgeballPickup(pr.x, Math.max(0.65, groundY + 0.65), pr.z);
+          }
         }
         this.removeObject(pr.mesh);
         this.projectiles.splice(i, 1);
@@ -838,6 +976,7 @@ export class ArenaEntities implements ArenaEntitiesView {
         let triggered = false;
         for (const p of ctx.getAlivePlayers()) {
           if (p.movementLocked) continue;
+          if (m.ownerId !== null && ctx.areTeammates(m.ownerId, p.id)) continue;
           const pos = p.getPosition();
           if (Math.hypot(pos.x - m.x, pos.z - m.z) < 1.2 && Math.abs(pos.y - m.y) < 1.5) {
             triggered = true;
@@ -880,8 +1019,10 @@ export class ArenaEntities implements ArenaEntitiesView {
       if (!h.struck) {
         h.timer -= dt;
         const progress = 1 - Math.max(0, h.timer / Math.max(0.01, h.duration));
+        const groundY = Math.max(0, ctx.arena.getSafeGroundHeightAt(h.x, h.z));
+        h.ringMesh.position.y = groundY + 0.09;
         if (h.kind === 'meteor' || h.kind === 'anvil') {
-          h.fallingMesh.position.y = 18 * (1 - progress * progress);
+          h.fallingMesh.position.y = groundY + 0.5 + 17.5 * (1 - progress * progress);
           if (h.kind === 'meteor') {
             h.fallingMesh.rotation.x += dt * 5;
             h.fallingMesh.rotation.z += dt * 4;
@@ -895,7 +1036,13 @@ export class ArenaEntities implements ArenaEntitiesView {
             h.fallingMesh.visible = true;
           }
           const color = h.kind === 'lightning' ? 0x00f5d4 : h.kind === 'anvil' ? 0xadb5bd : 0xff5400;
-          this.spawnShockwave(h.x, 0.12, h.z, h.radius * 1.3, color);
+          this.spawnShockwave(
+            h.x,
+            groundY + 0.12,
+            h.z,
+            h.kind === 'meteor' ? h.radius : h.radius * 1.3,
+            color
+          );
           ctx.audio.playExplosion();
           ctx.addCameraTrauma(0.42);
 
@@ -903,14 +1050,19 @@ export class ArenaEntities implements ArenaEntitiesView {
             if (p.movementLocked) continue;
             const pos = p.getPosition();
             const dist = Math.hypot(pos.x - h.x, pos.z - h.z);
-            if (dist <= h.radius) {
+            const lethalRad = h.kind === 'meteor' ? h.radius + 0.25 * p.scaleMultiplier : h.radius;
+            if (dist <= lethalRad) {
               if (p.shieldTimer > 0 || p.bubbleShieldActive) {
                 if (p.bubbleShieldActive && p.shieldTimer <= 0) p.bubbleShieldActive = false;
                 ctx.audio.playShield();
               } else {
-                ctx.eliminatePlayer(p.id, null, h.kind === 'meteor' ? 'Meteor Strike' : h.kind === 'anvil' ? 'Falling Anvil' : 'Lightning Bolt');
+                ctx.eliminatePlayer(
+                  p.id,
+                  null,
+                  h.kind === 'meteor' ? 'Meteor Strike' : h.kind === 'anvil' ? 'Falling Anvil' : 'Lightning Bolt'
+                );
               }
-            } else if (dist <= h.radius * 1.9 && dist > 0.01) {
+            } else if (h.kind !== 'meteor' && dist <= h.radius * 1.9 && dist > 0.01) {
               p.addKnockback(((pos.x - h.x) / dist) * 7.5, 3.6, ((pos.z - h.z) / dist) * 7.5);
             }
           }

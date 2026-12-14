@@ -50,11 +50,11 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     laser_commander: {
       name: 'Dowódca Lasera',
-      description: 'Jeden gracz steruje działem Laseru Śmierci z góry, a reszta unika promienia na dole!',
+      description: 'Gracze na zmianę celują Laserem Śmierci! Ładuje się i odpala automatycznie po pasku, a uciekający robią uniki Błyskiem.',
     },
     laser_disco: {
       name: 'Laserowe Disco',
-      description: 'Przeskakuj nad przyspieszającymi wiązkami 3D lub użyj Błysku, by przeniknąć przez laser!',
+      description: 'Przeskakuj podwójnym skokiem lub z górki nad wysokimi ścianami laserów — albo użyj Błysku!',
     },
     meteor_shower: {
       name: 'Deszcz Meteorów',
@@ -62,7 +62,7 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     floor_is_lava: {
       name: 'Podłoga to Lawa',
-      description: 'Wspinaj się na podwyższenia i skrzynie lub użyj Wysokiego Skoku, zanim podłoga zamieni się w lawę!',
+      description: 'Wspinaj się na podwyższenia i skrzynie, zanim podłoga zamieni się w lawę — użyj Akcji, by odepchnąć rywali!',
     },
     red_light_green_light: {
       name: 'Raz, Dwa, Trzy, Baba Jaga',
@@ -74,7 +74,7 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     falling_blocks: {
       name: 'Spadające Klocki',
-      description: 'Wielkie kolorowe klocki Tetris spadają z nieba i zostają jako przeszkody do wspinaczki!',
+      description: 'Wielkie kolorowe klocki spadają z nieba i zostają jako przeszkody do wspinaczki!',
     },
     gold_rush: {
       name: 'Gorączka Złota',
@@ -132,11 +132,11 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     laser_commander: {
       name: 'Laser-Kommandant',
-      description: 'Ein Spieler steuert den Todeslaser-Turm von oben, während die Läufer unten ausweichen!',
+      description: 'Spieler steuern abwechselnd den Todeslaser! Der Strahl lädt automatisch auf und wechselt nach dem Schuss, während Läufer per Blink ausweichen.',
     },
     laser_disco: {
       name: 'Laser-Disco',
-      description: 'Springe über schneller werdende 3D-Laserstrahlen oder blinke einfach durch sie hindurch!',
+      description: 'Überwinde hohe, sich drehende Laserwände per Doppelsprung, von Plattformen oder mit Blink!',
     },
     meteor_shower: {
       name: 'Meteorschauer',
@@ -144,7 +144,7 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     floor_is_lava: {
       name: 'Der Boden ist Lava',
-      description: 'Klettere auf Plattformen und Kisten oder nutze Hochsprung, bevor der Boden zu Lava wird!',
+      description: 'Klettere auf Plattformen und Kisten, bevor der Boden zu Lava wird — stoße Gegner mit Aktion herunter!',
     },
     red_light_green_light: {
       name: 'Rotes Licht, Grünes Licht',
@@ -156,7 +156,7 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     falling_blocks: {
       name: 'Fallende Blöcke',
-      description: 'Riesige bunte Tetris-Blöcke krachen vom Himmel und bleiben als Kletterhindernisse stehen!',
+      description: 'Riesige bunte Blöcke krachen vom Himmel und bleiben als Kletterhindernisse stehen!',
     },
     gold_rush: {
       name: 'Goldrausch',
@@ -214,11 +214,11 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     laser_commander: {
       name: 'Comandante Láser',
-      description: '¡Un jugador controla la torreta láser desde arriba mientras los corredores esquivan abajo!',
+      description: '¡Los jugadores se turnan con la torreta láser! Se dispara automáticamente al llenarse la barra y cambia de piloto mientras los corredores usan Destello.',
     },
     laser_disco: {
       name: 'Disco Láser',
-      description: '¡Salta sobre los rayos láser giratorios o usa Destello para atravesarlos!',
+      description: '¡Supera muros láser altos con doble salto, desde una plataforma o atraviesálos con Destello!',
     },
     meteor_shower: {
       name: 'Lluvia de Meteoros',
@@ -226,7 +226,7 @@ export const MODE_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     floor_is_lava: {
       name: 'El Suelo es Lava',
-      description: '¡Sube a plataformas y cajas o usa Salto Alto antes de que el suelo se vuelva lava!',
+      description: '¡Sube a plataformas y cajas antes de que el suelo se vuelva lava y empuja a tus rivales con Acción!',
     },
     red_light_green_light: {
       name: 'Luz Roja, Luz Verde',
@@ -415,7 +415,7 @@ export const MAP_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>> 
 export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>> = {
   pl: {
     move_or_die: {
-      name: 'Ruszaj się albo Giń',
+      name: 'Nie Stawaj!',
       description: 'Zatrzymaj się na dłużej niż 1.5 sekundy, a rozpadniesz się! Cały czas biegnij.',
     },
     moon_gravity: {
@@ -564,11 +564,11 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     stealth_sprint: {
       name: 'Niewidzialny Sprint',
-      description: 'Szybki ruch czyni graczy niewidzialnymi! Wypatruj ich cieni na ziemi.',
+      description: 'Szybki bieg ukrywa postać (z oczami i czapką) — na ziemi widać tylko jej cień!',
     },
     camo_freeze: {
       name: 'Kamuflaż w Bezruchu',
-      description: 'Stanie w miejscu czyni graczy niewidzialnymi! Zaskocz rywali znikąd.',
+      description: 'Stań chwilę w miejscu, by zniknąć całkowicie razem z oczami, czapką i cieniem!',
     },
     dizzy_camera: {
       name: 'Kołysząca Kamera',
@@ -577,7 +577,7 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
   },
   de: {
     move_or_die: {
-      name: 'Lauf oder Stirb',
+      name: 'Nicht Stehenbleiben!',
       description: 'Bleib länger als 1,5 Sekunden stehen und du zerbrichst! Immer in Bewegung bleiben.',
     },
     moon_gravity: {
@@ -653,8 +653,8 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
       description: 'Gewährt +1 zusätzlichen Luftsprung (Dreifachsprung!) für knappe Rettungen!',
     },
     flappy_chaos: {
-      name: 'Flatter-Chaos',
-      description: 'Unbegrenzte Luftsprünge! Flattere durch den Himmel, um zu überleben.',
+      name: 'Endlos-Sprünge',
+      description: 'Unbegrenzte Luftsprünge! Hüpfe endlos durch die Luft, um zu überleben.',
     },
     grounded: {
       name: 'Bodenhaftung',
@@ -726,11 +726,11 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     stealth_sprint: {
       name: 'Tarn-Sprint',
-      description: 'Schnelle Bewegung macht Spieler unsichtbar! Achte auf ihre Schatten.',
+      description: 'Schnelles Laufen versteckt Körper, Augen und Hut — nur der Bodenschatten bleibt sichtbar!',
     },
     camo_freeze: {
       name: 'Stillstands-Tarnung',
-      description: 'Stillstehen macht Spieler unsichtbar! Überfalle Rivalen aus dem Nichts.',
+      description: 'Bleib kurz stehen, um komplett mit Augen, Hut und Schatten zu verschwinden!',
     },
     dizzy_camera: {
       name: 'Schwindel-Kamera',
@@ -739,7 +739,7 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
   },
   es: {
     move_or_die: {
-      name: 'Muévete o Muere',
+      name: '¡No Te Detengas!',
       description: '¡Detente más de 1.5 segundos y explotarás! No dejes de moverte.',
     },
     moon_gravity: {
@@ -815,8 +815,8 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
       description: '¡Otorga +1 salto extra en el aire (Triple Salto!) para recuperaciones límite!',
     },
     flappy_chaos: {
-      name: 'Caos Volador',
-      description: '¡Saltos aéreos ilimitados! Aletea por el cielo para sobrevivir.',
+      name: 'Saltos Infinitos',
+      description: '¡Saltos aéreos ilimitados! Sigue saltando por el aire para sobrevivir.',
     },
     grounded: {
       name: 'Sin Saltos',
@@ -888,11 +888,11 @@ export const CARD_TRANSLATIONS: Record<NonEnLang, Record<string, LocalizedText>>
     },
     stealth_sprint: {
       name: 'Carrera Sigilosa',
-      description: '¡Moverte rápido te vuelve invisible! Vigila las sombras en el suelo.',
+      description: '¡Correr rápido oculta cuerpo, ojos y sombrero — solo queda visible tu sombra!',
     },
     camo_freeze: {
       name: 'Camuflaje Quieto',
-      description: '¡Quedarte quieto te vuelve invisible! Embosca rivales de la nada.',
+      description: '¡Quédate quieto un momento para desaparecer por completo junto con tu sombra!',
     },
     dizzy_camera: {
       name: 'Cámara Mareada',
@@ -960,9 +960,11 @@ const ACTION_LABEL_MAP: Record<NonEnLang, Record<string, string>> = {
     STOMP: 'TUPNIĘCIE',
     SPLASH: 'ROZLEW',
     OVERCHARGE: 'PRZECIĄŻENIE',
+    'FIRE / BLINK': 'STRZAŁ / BŁYSK',
     BLINK: 'BŁYSK',
     SHIELD: 'TARCZA',
     'HIGH LEAP': 'WYSOKI SKOK',
+    SHOVE: 'ODEPCHNIJ',
     MINE: 'MINA',
     'DROP MINE': 'MINA',
   },
@@ -977,9 +979,11 @@ const ACTION_LABEL_MAP: Record<NonEnLang, Record<string, string>> = {
     STOMP: 'STAMPFEN',
     SPLASH: 'FARBKLECKS',
     OVERCHARGE: 'ÜBERLADUNG',
+    'FIRE / BLINK': 'FEUERN / BLINK',
     BLINK: 'BLINK',
     SHIELD: 'SCHILD',
     'HIGH LEAP': 'HOCHSPRUNG',
+    SHOVE: 'STOSSEN',
     MINE: 'MINE',
     'DROP MINE': 'MINE',
   },
@@ -994,9 +998,11 @@ const ACTION_LABEL_MAP: Record<NonEnLang, Record<string, string>> = {
     STOMP: 'PISOTÓN',
     SPLASH: 'SALPICÓN',
     OVERCHARGE: 'SOBRECARGA',
+    'FIRE / BLINK': 'DISPARAR / DESTELLO',
     BLINK: 'DESTELLO',
     SHIELD: 'ESCUDO',
     'HIGH LEAP': 'SALTO ALTO',
+    SHOVE: 'EMPUJAR',
     MINE: 'MINA',
     'DROP MINE': 'MINA',
   },

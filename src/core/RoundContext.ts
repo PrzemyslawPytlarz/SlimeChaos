@@ -9,6 +9,7 @@ export interface PlayerRuntimeView {
   readonly colorCss: string;
   readonly colorHex: number;
   readonly isBot: boolean;
+  teamId: number | null;
   alive: boolean;
   respawnTimer: number;
   score: number;
@@ -39,6 +40,7 @@ export interface PlayerRuntimeView {
   setBodyTint(hex: number | null): void;
   setOverheadTag(text: string | null): void;
   getOverheadTag(): string | null;
+  getMaxAirJumps(): number;
 }
 
 export interface GridTileInfo {
@@ -71,6 +73,13 @@ export interface ArenaRuntimeView {
   setLavaHeight(y: number, active: boolean): void;
   getSafeGroundHeightAt(x: number, z: number): number;
   isOverSolidFloor(x: number, z: number): boolean;
+  hitsObstacle(x: number, y: number, z: number, radius: number): boolean;
+  resolveObstacleCollision(
+    x: number,
+    y: number,
+    z: number,
+    radius: number
+  ): { hit: boolean; x: number; z: number; nx: number; nz: number };
 }
 
 export interface HazardSnapshot {
@@ -103,6 +112,7 @@ export interface ArenaEntitiesView {
     damage?: number;
     life: number;
     bounces?: number;
+    obstacleMode?: 'bounce' | 'destroy';
     kind: 'laser' | 'blast' | 'dodgeball';
   }): void;
   spawnMine(x: number, y: number, z: number, ownerId: PlayerId | null, armDelay?: number): void;
@@ -124,14 +134,25 @@ export interface ArenaEntitiesView {
   countPickups(type: 'coin' | 'dodgeball' | 'crown' | 'crate'): number;
 }
 
+export interface KillFeedEntry {
+  id: number;
+  killerName?: string;
+  killerColor?: string;
+  victimName: string;
+  victimColor: string;
+}
+
 export interface RoundHudOverlayState {
   bannerText: string | null;
   bannerColor: string;
   modeStatusText: string | null;
+  modeProgress?: { ratio: number; color: string; urgent?: boolean } | null;
   showStandings: boolean;
   standings: StandingsEntry[];
   actionLabel: string | null;
   actionCooldownRatio: number; // 0 = ready, 1 = full cooldown
+  killFeed?: KillFeedEntry[];
+  isTeamRound?: boolean;
 }
 
 export interface RoundContext {
@@ -144,6 +165,8 @@ export interface RoundContext {
   readonly players: PlayerRuntimeView[];
   readonly activeCardIds: readonly string[];
   readonly roundDuration: number;
+  readonly isTeamRound: boolean;
+  readonly teamCount: number;
   elapsed: number;
   timeRemaining: number;
   timeScale: number;
@@ -155,6 +178,10 @@ export interface RoundContext {
   respawnPlayer(playerId: PlayerId): void;
   getPlayer(playerId: PlayerId): PlayerRuntimeView | undefined;
   getAlivePlayers(): PlayerRuntimeView[];
+  areTeammates(aId: PlayerId, bId: PlayerId): boolean;
+  getTeamColorHex(teamId: number): number;
+  getTeamColorCss(teamId: number): string;
+  getTeamName(teamId: number): string;
   hasCard(cardId: string): boolean;
   setBanner(text: string | null, color?: string): void;
   setModeStatus(text: string | null): void;

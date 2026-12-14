@@ -1,9 +1,13 @@
 import { AudioManager } from '../core/AudioManager';
 import { ContentRegistry } from '../core/ContentRegistry';
 import {
-  COSMETIC_HATS,
+  EYE_STYLES,
   getCosmeticHatName,
+  getEyeStyleName,
+  getSavedUnlockedHats,
+  getVisibleCosmeticHats,
   sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
 } from '../core/cosmetics';
 import {
   localizeActionLabel,
@@ -13,6 +17,7 @@ import {
   localizeMapName,
   localizeModeName,
 } from '../core/contentI18n';
+import { localizeInRoundText, localizeStandingsValue } from '../core/gameTextI18n';
 import { t } from '../core/i18n';
 import { formatKeyCode, formatMoveKeysSummary, inputBindings } from '../core/InputBindings';
 import { getArenaSizeLabel } from '../core/MatchSettings';
@@ -25,14 +30,15 @@ import {
   SLIME_COLORS,
 } from '../core/types';
 import { LobbyStationId } from '../match/LobbyWorld';
+import { formatFunStatAward } from '../match/MatchStatsTracker';
 import { VOTES_PER_PLAYER } from '../match/ModeVotePool';
+import { decodeModeVote, encodeModeVote, resolveLobbyTeamCount } from '../match/TeamAssignment';
+import { modeSupportsTeams } from '../modes/BaseGameMode';
 import { SerializedRoomState, WorldNetSnapshot } from '../net/NetProtocol';
 import { ClientConnectionStatus, NetworkClient } from '../net/NetworkClient';
 import { getCardIconSvg, getModeIconSvg } from './icons';
-import { saveColorIndex, saveHatId, saveNickname } from './JoinRoomUI';
+import { saveColorIndex, saveEyeId, saveHatId, saveNickname } from './JoinRoomUI';
 import { Wardrobe3DRenderer, WardrobePreviewEntry } from './Wardrobe3DRenderer';
-
-const RANK_LABELS = ['1ST', '2ND', '3RD', '4TH'];
 
 interface RemoteAbsorbState {
   playerId: PlayerId;
@@ -58,8 +64,9 @@ export class RemoteGameUI {
   private absorbElapsed = 0;
   private maxBarScore = 10;
   private openLobbyModal: 'none' | 'wardrobe' | 'settings' = 'none';
-  private wardrobeTab: 'name' | 'color' | 'hat' = 'hat';
+  private wardrobeTab: 'name' | 'color' | 'eyes' | 'hat' = 'hat';
   private hatScrollTop = 0;
+  private eyeScrollTop = 0;
   private colorScrollTop = 0;
   private confirmLeave = false;
   private nearStation: LobbyStationId | null = null;
@@ -270,7 +277,7 @@ export class RemoteGameUI {
     const myPal = getSlotPalette(mySlot, mySlotId);
     const activeSlots = room.settings.players.filter((s) => s.input !== 'off');
 
-    const key = `lobby:${room.roomCode}:${this.openLobbyModal}:${this.wardrobeTab}:${this.confirmLeave}:${room.hostScreenOnly}:${JSON.stringify(room.settings)}:${JSON.stringify(
+    const key = `lobby:${room.roomCode}:${this.openLobbyModal}:${this.wardrobeTab}:${this.confirmLeave}:${room.hostScreenOnly}:${JSON.stringify(room.settings)}:${JSON.stringify(room.unlockedHatsByPlayer ?? {})}:${JSON.stringify(
       room.remotePlayers.map((r) => [r.slotId, r.connected, r.kind])
     )}`;
     if (key === this.lastMarkupKey) return;
@@ -314,6 +321,12 @@ export class RemoteGameUI {
     if (this.openLobbyModal === 'wardrobe') {
       const myColor = getSlimeColor(mySlot?.colorIndex, mySlotId);
       const myHat = sanitizeCosmeticHatId(mySlot?.hatId);
+      const myEye = sanitizeEyeStyleId(mySlot?.eyeId);
+      const myUnlocked = [
+        ...getSavedUnlockedHats(),
+        ...(room.unlockedHatsByPlayer?.[String(mySlotId)] ?? []),
+      ];
+      const visibleHats = getVisibleCosmeticHats(myUnlocked);
       const takenColors = new Set(
         room.settings.players
           .filter((p) => p.id !== mySlotId && p.input !== 'off')
@@ -321,9 +334,9 @@ export class RemoteGameUI {
       );
       const slimePreviewHtml = `
         <div class="wardrobe-preview-stage">
-          <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${myColor.hex}" data-wardrobe-slime-hat="${myHat}"></div>
+          <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${myColor.hex}" data-wardrobe-slime-hat="${myHat}" data-wardrobe-slime-eye="${myEye}"></div>
           <div class="wardrobe-color-label">
-            ${escapeHtml(mySlot?.name ?? myPal.label)} · ${myColor.name}${myHat !== 'none' ? ` · ${escapeHtml(getCosmeticHatName(myHat))}` : ''}
+            ${escapeHtml(mySlot?.name ?? myPal.label)}
           </div>
         </div>
       `;
@@ -331,7 +344,6 @@ export class RemoteGameUI {
       let tabBodyHtml = '';
       if (this.wardrobeTab === 'name') {
         tabBodyHtml = `
-          ${slimePreviewHtml}
           <div class="wardrobe-field">
             <label class="join-label" for="guest-nick-input">${t('lobby.yourName')}</label>
             <div style="display:flex; gap:8px;">
@@ -349,7 +361,6 @@ export class RemoteGameUI {
         `;
       } else if (this.wardrobeTab === 'color') {
         tabBodyHtml = `
-          ${slimePreviewHtml}
           <div class="wardrobe-field">
             <div class="wardrobe-color-scroll" data-wardrobe-color-scroll>
               <div class="wardrobe-swatches">
@@ -373,15 +384,36 @@ export class RemoteGameUI {
             </div>
           </div>
         `;
+      } else if (this.wardrobeTab === 'eyes') {
+        tabBodyHtml = `
+          <div class="wardrobe-eye-scroll" data-wardrobe-scroll-clip data-wardrobe-eye-scroll>
+            <div class="wardrobe-eye-grid">
+              ${EYE_STYLES.map((eye) => {
+                const isSelected = eye.id === myEye;
+                return `
+                  <button
+                    class="hat-choice-btn hat-choice-3d eye-choice-btn ${isSelected ? 'selected' : ''}"
+                    type="button"
+                    data-guest-pick-eye="${eye.id}"
+                    title="${escapeHtml(getEyeStyleName(eye.id))}"
+                  >
+                    <span class="hat-3d-viewport eye-3d-viewport" data-wardrobe-eye="${eye.id}" data-wardrobe-eye-color="${myColor.hex}"></span>
+                    <span class="hat-choice-name">${escapeHtml(getEyeStyleName(eye.id))}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
       } else {
         tabBodyHtml = `
           <div class="wardrobe-hat-scroll" data-wardrobe-scroll-clip>
             <div class="wardrobe-hat-grid-noscroll">
-              ${COSMETIC_HATS.map((hat) => {
+              ${visibleHats.map((hat) => {
                 const isSelected = hat.id === myHat;
                 return `
                   <button
-                    class="hat-choice-btn hat-choice-3d ${isSelected ? 'selected' : ''}"
+                    class="hat-choice-btn hat-choice-3d ${isSelected ? 'selected' : ''} ${hat.secret ? 'is-secret-hat' : ''}"
                     type="button"
                     data-guest-pick-hat="${hat.id}"
                     title="${escapeHtml(getCosmeticHatName(hat.id))}"
@@ -418,12 +450,20 @@ export class RemoteGameUI {
               <button class="tab-btn ${this.wardrobeTab === 'color' ? 'active' : ''}" data-guest-wardrobe-tab="color">
                 ${t('lobby.slimeColor')}
               </button>
+              <button class="tab-btn ${this.wardrobeTab === 'eyes' ? 'active' : ''}" data-guest-wardrobe-tab="eyes">
+                ${t('lobby.slimeEyes')} (${EYE_STYLES.length})
+              </button>
               <button class="tab-btn ${this.wardrobeTab === 'hat' ? 'active' : ''}" data-guest-wardrobe-tab="hat">
-                ${t('lobby.slimeHat')} (${COSMETIC_HATS.length - 1})
+                ${t('lobby.slimeHat')} (${visibleHats.length - 1})
               </button>
             </div>
 
-            ${tabBodyHtml}
+            <div class="wardrobe-body-layout">
+              ${slimePreviewHtml}
+              <div class="wardrobe-tab-content">
+                ${tabBodyHtml}
+              </div>
+            </div>
           </div>
         </div>
       `;
@@ -438,14 +478,15 @@ export class RemoteGameUI {
               </div>
               <button class="btn btn-sm btn-white" data-remote-close-modal>${t('lobby.closeEsc')}</button>
             </div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.picksPerPlayer')}</span><strong>${room.settings.picksPerPlayer}</strong></div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.roundTimer')}</span><strong>${room.settings.roundTimerSeconds}s</strong></div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.modePool')}</span><strong>${escapeHtml(modeRotationLabel)}</strong></div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.mapPool')}</span><strong>${escapeHtml(mapRotationLabel)}</strong></div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.cardsPerDraft')}</span><strong>${room.settings.cardsPerDraft}</strong></div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.cleanFirstRound')}</span><strong>${room.settings.cleanFirstRound ? t('lobby.on') : t('lobby.off')}</strong></div>
-            <div class="setting-row"><span class="setting-label">${t('lobby.conflictPolicy')}</span><strong>${room.settings.conflictPolicy === 'BLOCK' ? t('lobby.conflictBlock') : t('lobby.conflictReplace')}</strong></div>
-            <div class="setting-row" style="border-bottom:none;"><span class="setting-label">${t('lobby.doubleFinal')}</span><strong>${room.settings.doubleFinalRoundPoints ? t('lobby.on2x') : t('lobby.off')}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.picksPerPlayer')}</span><span class="setting-desc">${t('lobby.picksPerPlayerDesc')}</span></div><strong>${room.settings.picksPerPlayer}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.roundTimer')}</span><span class="setting-desc">${t('lobby.roundTimerDesc')}</span></div><strong>${room.settings.roundTimerSeconds}s</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.modePool')}</span><span class="setting-desc">${t('lobby.modePoolDesc')}</span></div><strong>${escapeHtml(modeRotationLabel)}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.mapPool')}</span><span class="setting-desc">${t('lobby.mapPoolDesc')}</span></div><strong>${escapeHtml(mapRotationLabel)}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.cardsPerDraft')}</span><span class="setting-desc">${t('lobby.cardsPerDraftDesc')}</span></div><strong>${room.settings.cardsPerDraft}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.playerJumps')}</span><span class="setting-desc">${t('lobby.playerJumpsDesc')}</span></div><strong>${room.settings.playerJumps ?? 2}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.cleanFirstRound')}</span><span class="setting-desc">${t('lobby.cleanFirstRoundDesc')}</span></div><strong>${room.settings.cleanFirstRound ? t('lobby.on') : t('lobby.off')}</strong></div>
+            <div class="setting-row"><div class="setting-label-col"><span class="setting-label">${t('lobby.conflictPolicy')}</span><span class="setting-desc">${t('lobby.conflictPolicyDesc')}</span></div><strong>${room.settings.conflictPolicy === 'BLOCK' ? t('lobby.conflictBlock') : t('lobby.conflictReplace')}</strong></div>
+            <div class="setting-row" style="border-bottom:none;"><div class="setting-label-col"><span class="setting-label">${t('lobby.doubleFinal')}</span><span class="setting-desc">${t('lobby.doubleFinalDesc')}</span></div><strong>${room.settings.doubleFinalRoundPoints ? t('lobby.on2x') : t('lobby.off')}</strong></div>
           </div>
         </div>
       `;
@@ -579,19 +620,34 @@ export class RemoteGameUI {
     });
     container.querySelectorAll<HTMLButtonElement>('[data-guest-wardrobe-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.wardrobeTab = (btn.dataset.guestWardrobeTab as 'name' | 'color' | 'hat') || 'hat';
+        this.wardrobeTab = (btn.dataset.guestWardrobeTab as 'name' | 'color' | 'eyes' | 'hat') || 'hat';
         this.audio.playUiClick();
         this.lastMarkupKey = '';
         this.render(container, this.netClient.status, this.netClient.statusMessage, room, null);
       });
     });
 
-    const hatScroll = container.querySelector<HTMLElement>('[data-wardrobe-scroll-clip]');
+    const hatScroll = container.querySelector<HTMLElement>('.wardrobe-hat-scroll');
     if (hatScroll) {
       hatScroll.scrollTop = this.hatScrollTop;
-      hatScroll.addEventListener('scroll', () => {
-        this.hatScrollTop = hatScroll.scrollTop;
-      });
+      hatScroll.addEventListener(
+        'scroll',
+        () => {
+          this.hatScrollTop = hatScroll.scrollTop;
+        },
+        { passive: true }
+      );
+    }
+    const eyeScroll = container.querySelector<HTMLElement>('[data-wardrobe-eye-scroll]');
+    if (eyeScroll) {
+      eyeScroll.scrollTop = this.eyeScrollTop;
+      eyeScroll.addEventListener(
+        'scroll',
+        () => {
+          this.eyeScrollTop = eyeScroll.scrollTop;
+        },
+        { passive: true }
+      );
     }
     const colorScroll = container.querySelector<HTMLElement>('[data-wardrobe-color-scroll]');
     if (colorScroll) {
@@ -611,11 +667,18 @@ export class RemoteGameUI {
           element: slimeEl,
           colorHex: Number(slimeEl.getAttribute('data-wardrobe-slime') || 0xff4757),
           hatId: sanitizeCosmeticHatId(slimeEl.getAttribute('data-wardrobe-slime-hat')),
+          eyeId: sanitizeEyeStyleId(slimeEl.getAttribute('data-wardrobe-slime-eye')),
+          spin: false,
         });
       }
       container.querySelectorAll<HTMLElement>('[data-wardrobe-hat]').forEach((el) => {
         const hatId = sanitizeCosmeticHatId(el.getAttribute('data-wardrobe-hat'));
         if (hatId !== 'none') entries.push({ kind: 'hat', key: `guest-hat:${hatId}`, element: el, hatId });
+      });
+      container.querySelectorAll<HTMLElement>('[data-wardrobe-eye]').forEach((el) => {
+        const eyeId = sanitizeEyeStyleId(el.getAttribute('data-wardrobe-eye'));
+        const colorHex = Number(el.getAttribute('data-wardrobe-eye-color') || 0xff4757);
+        entries.push({ kind: 'eye', key: `guest-eye:${eyeId}`, element: el, eyeId, colorHex });
       });
       this.wardrobe3D.mount(entries);
     } else {
@@ -628,6 +691,14 @@ export class RemoteGameUI {
         this.audio.playCardReveal();
         saveHatId(hatId);
         this.netClient.sendLobbyUpdate({ hatId });
+      });
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-guest-pick-eye]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const eyeId = sanitizeEyeStyleId(btn.dataset.guestPickEye);
+        this.audio.playCardReveal();
+        saveEyeId(eyeId);
+        this.netClient.sendLobbyUpdate({ eyeId });
       });
     });
     container.querySelector('[data-remote-close-modal]')?.addEventListener('click', () => {
@@ -682,8 +753,13 @@ export class RemoteGameUI {
     const remaining = Math.max(0, VOTES_PER_PLAYER - myPicks.length);
     const likedSet = new Set(mv.likedModesByPlayer[String(mySlotId)] ?? []);
     const activeSlots = room.settings.players.filter((s) => s.input !== 'off');
+    const activeTeamCount = resolveLobbyTeamCount(
+      activeSlots.length,
+      room.settings.teamCountMode,
+      room.settings.fairTeamsOnly
+    );
 
-    const key = `vote:${JSON.stringify(mv.picksByPlayer)}:${JSON.stringify(mv.combinedCounts)}:${JSON.stringify(
+    const key = `vote:${activeTeamCount}:${JSON.stringify(mv.picksByPlayer)}:${JSON.stringify(mv.combinedCounts)}:${JSON.stringify(
       mv.likedModesByPlayer[String(mySlotId)] ?? []
     )}:${activeSlots.map((s) => s.name).join(',')}`;
     if (key === this.lastMarkupKey) return;
@@ -735,25 +811,29 @@ export class RemoteGameUI {
             ${this.registry.modes
               .map((m) => {
                 const isLiked = likedSet.size === 0 || likedSet.has(m.id);
-                const voterColors: string[] = [];
+                const canTeam = activeTeamCount !== null && modeSupportsTeams(m);
+                const teamEntryId = encodeModeVote(m.id, true);
+                const ffaVoterColors: string[] = [];
+                const teamVoterColors: string[] = [];
                 for (const slot of activeSlots) {
                   const css = getSlotPalette(slot).css;
                   const picks = mv.picksByPlayer[String(slot.id)] ?? [];
                   for (const pickedId of picks) {
-                    if (pickedId === m.id) voterColors.push(css);
+                    if (pickedId === m.id) ffaVoterColors.push(css);
+                    else if (pickedId === teamEntryId) teamVoterColors.push(css);
                   }
                 }
                 const blocked = !isLiked;
                 const locked = remaining === 0;
                 return `
                   <div
-                    class="vote-tile ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}"
+                    class="vote-tile ${canTeam ? 'has-team-choice' : ''} ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}"
                     data-remote-vote="${m.id}"
                   >
                     ${
-                      voterColors.length > 0
+                      !canTeam && ffaVoterColors.length > 0
                         ? `<div class="vote-picks-dots">
-                             ${voterColors
+                             ${ffaVoterColors
                                .map(
                                  (css) => `<span class="vote-pick-dot" style="background:${css};"></span>`
                                )
@@ -768,6 +848,44 @@ export class RemoteGameUI {
                     <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
                       ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
                     </div>
+                    ${
+                      canTeam
+                        ? `
+                          <div class="vote-variant-row">
+                            <button
+                              class="vote-variant-btn is-ffa"
+                              type="button"
+                              data-remote-vote-entry="${m.id}"
+                              ${blocked || locked ? 'disabled' : ''}
+                            >
+                              <span>${t('vote.ffa')}</span>
+                              ${
+                                ffaVoterColors.length > 0
+                                  ? `<span class="vote-variant-dots">${ffaVoterColors
+                                      .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                      .join('')}</span>`
+                                  : ''
+                              }
+                            </button>
+                            <button
+                              class="vote-variant-btn is-team"
+                              type="button"
+                              data-remote-vote-entry="${teamEntryId}"
+                              ${blocked || locked ? 'disabled' : ''}
+                            >
+                              <span>${t('vote.team', { count: activeTeamCount })}</span>
+                              ${
+                                teamVoterColors.length > 0
+                                  ? `<span class="vote-variant-dots">${teamVoterColors
+                                      .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                      .join('')}</span>`
+                                  : ''
+                              }
+                            </button>
+                          </div>
+                        `
+                        : ''
+                    }
                   </div>
                 `;
               })
@@ -777,16 +895,29 @@ export class RemoteGameUI {
       </div>
     `;
 
+    const submitRemoteEntry = (entry: string) => {
+      if (!entry || remaining <= 0) return;
+      const { modeId } = decodeModeVote(entry);
+      if (likedSet.size > 0 && !likedSet.has(modeId)) {
+        this.audio.playWarning();
+        return;
+      }
+      this.audio.playCardReveal();
+      this.netClient.sendVotePick(entry);
+    };
+
+    container.querySelectorAll<HTMLButtonElement>('[data-remote-vote-entry]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const entry = btn.dataset.remoteVoteEntry;
+        if (entry) submitRemoteEntry(entry);
+      });
+    });
+
     container.querySelectorAll<HTMLElement>('[data-remote-vote]').forEach((el) => {
       el.addEventListener('click', () => {
         const modeId = el.dataset.remoteVote;
-        if (!modeId || remaining <= 0) return;
-        if (likedSet.size > 0 && !likedSet.has(modeId)) {
-          this.audio.playWarning();
-          return;
-        }
-        this.audio.playCardReveal();
-        this.netClient.sendVotePick(modeId);
+        if (modeId) submitRemoteEntry(modeId);
       });
     });
 
@@ -963,6 +1094,7 @@ export class RemoteGameUI {
           colorHex: pal.hex,
           colorCss: pal.css,
           hatId: sanitizeCosmeticHatId(slot?.hatId),
+          eyeId: sanitizeEyeStyleId(slot?.eyeId),
           excited: false,
           dimmed: isDimmed,
           spin: false,
@@ -1012,17 +1144,24 @@ export class RemoteGameUI {
 
     let topEventToastHtml = '';
     if (hud?.bannerText) {
+      const bannerInfo = localizeInRoundText(hud.bannerText);
       const isBig = room.phase === 'ROUND_INTRO' || hud.bannerText === 'GO!';
       topEventToastHtml = `
         <div class="hud-event-toast" style="background:${hud.bannerColor}; ${
           isBig ? 'font-size:34px; padding:10px 34px;' : ''
         }">
-          ${escapeHtml(hud.bannerText)}
+          ${escapeHtml(bannerInfo.text)}
         </div>
       `;
     }
 
-    const localizedAction = hud?.actionLabel ? localizeActionLabel(hud.actionLabel) : null;
+    const resolvedActionRaw =
+      mode.id === 'laser_commander' && me
+        ? me.role === 'pilot'
+          ? 'FIRE'
+          : 'BLINK'
+        : hud?.actionLabel;
+    const localizedAction = resolvedActionRaw ? localizeActionLabel(resolvedActionRaw) : null;
     const actionPillHtml = localizedAction
       ? `<div class="hud-action-pill">
           ${escapeHtml(localizedAction)}
@@ -1043,7 +1182,7 @@ export class RemoteGameUI {
           ${hud.standings
             .map((entry, idx) => {
               const pct = Math.max(0, Math.min(100, (entry.score / Math.max(1, entry.maxScore)) * 100));
-              const rankText = RANK_LABELS[idx] ?? `${idx + 1}TH`;
+              const rankText = `#${idx + 1}`;
               return `
                 <div class="standings-row" style="opacity:${entry.alive ? 1 : 0.5};">
                   <div class="standings-header">
@@ -1051,7 +1190,7 @@ export class RemoteGameUI {
                       <span class="rank-badge" style="background:${idx === 0 ? '#FFB703' : '#E9EEFA'};">${rankText}</span>
                       <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(entry.name)}</span>
                     </div>
-                    <span style="color:var(--ink);">${escapeHtml(entry.displayValue)}</span>
+                    <span style="color:var(--ink);">${escapeHtml(localizeStandingsValue(entry.displayValue))}</span>
                   </div>
                   <div class="pill-bar-track">
                     <div class="pill-bar-fill" style="width:${pct.toFixed(1)}%; background:${entry.color};"></div>
@@ -1087,12 +1226,44 @@ export class RemoteGameUI {
     controlsParts.push(`<kbd>ESC</kbd> ${t('hud.pause')}`);
     const controlsHintHtml = `<div class="hud-controls-hint">${controlsParts.join('<span class="hud-ctrl-sep">·</span>')}</div>`;
 
+    const killFeedItems = hud?.killFeed ?? [];
+    const killFeedHtml =
+      killFeedItems.length > 0
+        ? `
+          <div class="hud-kill-feed">
+            ${killFeedItems
+              .map((item) => {
+                if (item.killerName) {
+                  return `
+                    <div class="kill-feed-item">
+                      <span class="kill-feed-dot" style="background:${item.killerColor ?? '#FFB703'};"></span>
+                      <span class="kill-feed-name">${escapeHtml(item.killerName)}</span>
+                      <span class="kill-feed-arrow">&rarr;</span>
+                      <span class="kill-feed-dot" style="background:${item.victimColor};"></span>
+                      <span class="kill-feed-name is-victim">${escapeHtml(item.victimName)}</span>
+                    </div>
+                  `;
+                }
+                return `
+                  <div class="kill-feed-item">
+                    <span class="kill-feed-dot" style="background:${item.victimColor};"></span>
+                    <span class="kill-feed-name is-victim">${escapeHtml(item.victimName)}</span>
+                    <span class="kill-feed-out">${t('hud.outTag')}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
     const html = `
       <div class="hud-layer">
         <div class="hud-top-bar">
           <div class="hud-sticker-group">
             <div class="hud-sticker" style="background:#FFB703;">${roundLabel}</div>
             <div class="hud-sticker" style="background:${mode.accentColor}; color:#fff;">${localizeModeName(mode)}</div>
+            ${hud?.isTeamRound || room.isTeamRound ? `<div class="hud-sticker" style="background:#00B4D8; color:#fff;">${t('hud.teamBadge')}</div>` : ''}
             ${actionPillHtml}
           </div>
 
@@ -1107,9 +1278,26 @@ export class RemoteGameUI {
         </div>
 
         <div class="hud-timer ${timerUrgent ? 'urgent' : ''}">${timerSec}</div>
+        ${killFeedHtml}
 
         <div class="hud-top-events">
-          ${hud?.modeStatusText ? `<div class="hud-mode-status">${escapeHtml(hud.modeStatusText)}</div>` : ''}
+          ${(() => {
+            if (!hud?.modeStatusText) return '';
+            const statusInfo = localizeInRoundText(hud.modeStatusText);
+            const styleStr = statusInfo.textColor
+              ? ` style="color:${statusInfo.textColor}; border-color:${statusInfo.accentColor ?? statusInfo.textColor};"`
+              : '';
+            return `<div class="hud-mode-status"${styleStr}>${escapeHtml(statusInfo.text)}</div>`;
+          })()}
+          ${(() => {
+            if (!hud?.modeProgress) return '';
+            const pct = Math.max(0, Math.min(100, hud.modeProgress.ratio * 100));
+            return `
+              <div class="hud-mode-progress ${hud.modeProgress.urgent ? 'urgent' : ''}">
+                <div class="hud-mode-progress-fill" style="width:${pct.toFixed(1)}%; background:${hud.modeProgress.color};"></div>
+              </div>
+            `;
+          })()}
           ${topEventToastHtml}
         </div>
         ${controlsHintHtml}
@@ -1178,7 +1366,7 @@ export class RemoteGameUI {
                 const slot = room.settings.players[pl.playerId];
                 const pal = getSlotPalette(slot, pl.playerId);
                 const prev = room.previousMatchScores[String(pl.playerId)] ?? 0;
-                const rankLabel = RANK_LABELS[pl.rank - 1] ?? `${pl.rank}TH`;
+                const rankLabel = `#${pl.rank}`;
                 const startPct = Math.min(100, (prev / this.maxBarScore) * 100);
 
                 const orbsHtml = Array.from({ length: pl.pointsAwarded }, (_, i) => {
@@ -1245,6 +1433,7 @@ export class RemoteGameUI {
           colorHex: pal.hex,
           colorCss: pal.css,
           hatId: sanitizeCosmeticHatId(slot?.hatId),
+          eyeId: sanitizeEyeStyleId(slot?.eyeId),
           excited: false,
           spin: false,
         });
@@ -1328,9 +1517,9 @@ export class RemoteGameUI {
   }
 
   private renderRemoteSummary(container: HTMLElement, room: SerializedRoomState): void {
-    const key = `summary:${JSON.stringify(room.matchScores)}:${room.activeCardIds.join(',')}:${this.confirmLeave}:${room.settings.players
+    const key = `summary:${JSON.stringify(room.matchScores)}:${JSON.stringify(room.playerAwards ?? {})}:${room.activeCardIds.join(',')}:${this.confirmLeave}:${room.settings.players
       .filter((s) => s.input !== 'off')
-      .map((s) => `${s.id}:${s.colorIndex}:${s.hatId}:${s.name}`)
+      .map((s) => `${s.id}:${s.colorIndex}:${s.hatId}:${s.eyeId}:${s.name}`)
       .join('|')}`;
     if (key === this.lastMarkupKey) return;
     this.lastMarkupKey = key;
@@ -1375,6 +1564,8 @@ export class RemoteGameUI {
               .map((entry, idx) => {
                 const pal = getSlotPalette(entry.slot);
                 const rankClass = idx === 0 ? 'rank-1' : idx === 1 ? 'rank-2' : idx === 2 ? 'rank-3' : '';
+                const award = room.playerAwards?.[String(entry.slot.id)];
+                const funBadge = award ? formatFunStatAward(award) : null;
                 return `
                   <div class="podium-card ${rankClass}">
                     <div class="podium-rank-row">
@@ -1386,6 +1577,16 @@ export class RemoteGameUI {
                     </div>
                     <div class="podium-name">${escapeHtml(entry.slot.name)}</div>
                     <div class="podium-pts" style="color:${pal.cssDark};">${entry.pts} ${t('roundEnd.pts')}</div>
+                    ${
+                      funBadge
+                        ? `
+                          <div class="podium-fun-stat">
+                            <span class="podium-fun-title">${escapeHtml(funBadge.title)}</span>
+                            <span class="podium-fun-detail">${escapeHtml(funBadge.detail)}</span>
+                          </div>
+                        `
+                        : ''
+                    }
                   </div>
                 `;
               })
@@ -1425,6 +1626,7 @@ export class RemoteGameUI {
         colorHex: pal.hex,
         colorCss: pal.css,
         hatId: sanitizeCosmeticHatId(entry.slot.hatId),
+        eyeId: sanitizeEyeStyleId(entry.slot.eyeId),
         excited: false,
         spin: false,
       });

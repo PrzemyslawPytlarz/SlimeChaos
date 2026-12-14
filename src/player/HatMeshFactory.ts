@@ -3,7 +3,61 @@ import { CosmeticHatId } from '../core/cosmetics';
 import { NORMAL_CHARACTER_SCALE } from './PlayerStats';
 
 export type ModeHatType = 'none' | 'crown' | 'bomb' | 'ball' | 'boss' | 'zombie';
+export type HeldItemType = 'none' | 'ball' | 'bomb';
 export type CharacterHatType = ModeHatType | CosmeticHatId;
+
+export function isHeldModeItem(hat: CharacterHatType): hat is 'ball' | 'bomb' {
+  return hat === 'ball' || hat === 'bomb';
+}
+
+/**
+ * Shared procedural 3D held-item mesh factory for items carried at the slime's right side
+ * (e.g. Dodgeball in Zbijak, Bomb in Hot Potato), keeping the player's cosmetic hat visible!
+ */
+export function buildHeldItemMesh3D(item: HeldItemType, scale = NORMAL_CHARACTER_SCALE): THREE.Group | null {
+  if (item === 'none') return null;
+
+  const group = new THREE.Group();
+  const s = scale;
+  const mat = (
+    color: number,
+    roughness = 0.35,
+    metalness = 0.1,
+    emissive = 0x000000,
+    emissiveIntensity = 0
+  ) => new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity });
+
+  if (item === 'ball') {
+    const ballMat = mat(0xff3b30, 0.3, 0.05, 0x550000, 0.25);
+    const seamMat = mat(0xb81d18, 0.45, 0.05);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.4 * s, 16, 14), ballMat);
+    const seam = new THREE.Mesh(new THREE.TorusGeometry(0.39 * s, 0.032 * s, 8, 20), seamMat);
+    seam.rotation.x = Math.PI / 2;
+    group.add(ball, seam);
+  } else if (item === 'bomb') {
+    const bombMat = mat(0x1e222e, 0.35, 0.25);
+    const capMat = mat(0x4b5563, 0.3, 0.45);
+    const fuseMat = mat(0xd4a373, 0.75, 0.02);
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.41 * s, 16, 14), bombMat);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * s, 0.17 * s, 0.1 * s, 10), capMat);
+    cap.position.y = 0.39 * s;
+    const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.04 * s, 0.22 * s, 8), fuseMat);
+    fuse.position.set(0.04 * s, 0.51 * s, 0);
+    fuse.rotation.z = -0.32;
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xff5a1f });
+    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.15 * s, 10, 8), sparkMat);
+    spark.position.set(0.08 * s, 0.63 * s, 0);
+    spark.name = 'bomb_spark';
+    group.add(sphere, cap, fuse, spark);
+  }
+
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = true;
+    }
+  });
+  return group;
+}
 
 /**
  * Shared procedural 3D hat mesh factory used by both live 3D slimes (`CharacterMesh`)
@@ -22,7 +76,7 @@ export function buildHatMesh3D(hat: CharacterHatType, scale = NORMAL_CHARACTER_S
     emissiveIntensity = 0
   ) => new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity });
 
-  if (hat === 'crown') {
+  if (hat === 'crown' || hat === 'parkour_crown') {
     const goldMat = mat(0xffd700, 0.25, 0.45, 0x7c5800, 0.3);
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.42 * s, 0.38 * s, 0.26 * s, 12), goldMat);
     band.position.y = 0.12 * s;
@@ -32,6 +86,50 @@ export function buildHatMesh3D(hat: CharacterHatType, scale = NORMAL_CHARACTER_S
       const spike = new THREE.Mesh(new THREE.ConeGeometry(0.12 * s, 0.28 * s, 6), goldMat);
       spike.position.set(Math.cos(angle) * 0.34 * s, 0.36 * s, Math.sin(angle) * 0.34 * s);
       group.add(spike);
+    }
+  } else if (hat === 'soccer_cap') {
+    // Half of a black-and-white soccer ball worn directly over the slime's head!
+    const whiteMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.34,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
+    const patchMat = mat(0x141726, 0.45, 0.08);
+    const domeR = 0.56 * s;
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(domeR, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      whiteMat
+    );
+    dome.position.y = 0.02 * s;
+    group.add(dome);
+
+    // Dark lower cut rim of the half soccer ball
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(domeR * 0.995, 0.032 * s, 8, 28), patchMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.02 * s;
+    group.add(rim);
+
+    // Top central black pentagon patch
+    const topPatch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.185 * s, 0.195 * s, 0.032 * s, 5),
+      patchMat
+    );
+    topPatch.position.y = domeR + 0.015 * s;
+    group.add(topPatch);
+
+    // 5 angled side black pentagon patches hugging the curved hemisphere
+    const sideTheta = 0.96; // ~55 deg down from apex
+    const sidePatchGeo = new THREE.CylinderGeometry(0.165 * s, 0.175 * s, 0.032 * s, 5);
+    for (let i = 0; i < 5; i++) {
+      const phi = (i / 5) * Math.PI * 2 + Math.PI / 5;
+      const patch = new THREE.Mesh(sidePatchGeo, patchMat);
+      const nx = Math.sin(sideTheta) * Math.cos(phi);
+      const ny = Math.cos(sideTheta);
+      const nz = Math.sin(sideTheta) * Math.sin(phi);
+      patch.position.set(nx * domeR, 0.02 * s + ny * domeR, nz * domeR);
+      patch.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx, ny, nz));
+      group.add(patch);
     }
   } else if (hat === 'bomb') {
     const bombMat = mat(0x1e222e, 0.35, 0.2);
@@ -807,6 +905,10 @@ export function getHatAnchorOffsetY(hat: CharacterHatType): number {
       return -0.075;
     case 'crown':
       return -0.035;
+    case 'parkour_crown':
+      return -0.055;
+    case 'soccer_cap':
+      return -0.145;
     case 'halo':
     case 'ufo':
       return -0.03;

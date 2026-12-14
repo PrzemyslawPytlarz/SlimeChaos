@@ -1,4 +1,4 @@
-# Chaos Cards Party
+# Slime Chaos
 
 A browser-based 3D local & online-multiplayer party game built with **TypeScript**, **Vite**, **Three.js**, **Rapier3D** (`@dimforge/rapier3d-compat`), and **PeerJS** (WebRTC P2P).
 

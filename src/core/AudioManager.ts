@@ -82,6 +82,17 @@ export class AudioManager {
     this.ensureContext();
   }
 
+  /**
+   * Returns the live unlocked AudioContext (used by MusicManager to share one context cleanly).
+   */
+  public getAudioContext(): AudioContext | null {
+    if (this.muted || !this.ctx) return null;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => undefined);
+    }
+    return this.ctx;
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (typeof window === 'undefined') return null;

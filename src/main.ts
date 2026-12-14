@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { ArenaCamera } from './arena/ArenaCamera';
 import { AudioManager } from './core/AudioManager';
+import { MusicManager, MusicMood } from './core/MusicManager';
 import { CodexPreferences } from './core/CodexPreferences';
 import { contentRegistry } from './core/ContentRegistry';
 import { getLanguage, onLanguageChange } from './core/i18n';
@@ -16,7 +17,13 @@ import { ChaosDraftUI } from './ui/ChaosDraftUI';
 import { ContentCodexUI } from './ui/ContentCodexUI';
 import { DevPanel } from './ui/DevPanel';
 import { DynamicControllerUI } from './ui/DynamicControllerUI';
-import { getSavedColorIndex, getSavedHatId, getSavedNickname, JoinRoomUI } from './ui/JoinRoomUI';
+import {
+  getSavedColorIndex,
+  getSavedEyeId,
+  getSavedHatId,
+  getSavedNickname,
+  JoinRoomUI,
+} from './ui/JoinRoomUI';
 import { LobbyUI } from './ui/LobbyUI';
 import { MainMenuUI } from './ui/MainMenuUI';
 import { MatchSummaryUI } from './ui/MatchSummaryUI';
@@ -61,11 +68,15 @@ async function bootstrap(): Promise<void> {
   const arenaCamera = new ArenaCamera(window.innerWidth / window.innerHeight);
 
   const audio = new AudioManager();
+  const music = new MusicManager(audio);
   const codex = new CodexPreferences();
   const inputProvider = new InputProvider();
   inputProvider.attach();
 
-  const unlockAudio = () => audio.unlock();
+  const unlockAudio = () => {
+    audio.unlock();
+    music.startIfUnlocked();
+  };
   window.addEventListener('pointerdown', unlockAudio, { once: true });
   window.addEventListener('keydown', unlockAudio, { once: true });
 
@@ -106,6 +117,12 @@ async function bootstrap(): Promise<void> {
         appMode === 'host_or_local' &&
         match.phase !== 'MAIN_MENU' &&
         match.phase !== 'LOBBY' &&
+        match.phase !== 'CODEX' &&
+        !(match.isSandboxMode && match.sandboxFromCodex),
+      canReturnToCodex:
+        appMode === 'host_or_local' &&
+        match.isSandboxMode &&
+        match.sandboxFromCodex &&
         match.phase !== 'CODEX',
       isRemoteClient: appMode === 'remote_game' || appMode === 'controller',
       isMainMenu: appMode === 'host_or_local' && match.phase === 'MAIN_MENU',
@@ -115,11 +132,15 @@ async function bootstrap(): Promise<void> {
       match.teardownRound();
       match.goToLobby();
     },
+    onReturnToCodex: () => {
+      router.navigate({ page: 'codex' }, { silent: true });
+      match.goToCodex();
+    },
     onGoToMainMenu: () => goHome(),
     onOpenChange: (open) => {
       inputProvider.setGameplaySuspended(open);
     },
-  });
+  }, music);
 
   const startOnlineHostRoom = () => {
     netClient.disconnect();
@@ -159,7 +180,6 @@ async function bootstrap(): Promise<void> {
       match.goToCodex();
     },
     onOpenSettings: () => pauseMenu.openSettings(true),
-    onOpenDevPanel: () => devPanel.toggle(),
   });
 
   const codexUI = new ContentCodexUI(match);
@@ -191,7 +211,7 @@ async function bootstrap(): Promise<void> {
     router.navigate({ page: 'game', roomCode: cleanCode }, { silent: true });
     remoteGameUI.reset();
     remoteRenderer.mountLobby();
-    netClient.connect(cleanCode, 'game', nickname, codex.exportProfile(0), getSavedColorIndex(), getSavedHatId());
+    netClient.connect(cleanCode, 'game', nickname, codex.exportProfile(0), getSavedColorIndex(), getSavedHatId(), getSavedEyeId());
     remoteGameUI.render(uiRoot, netClient.status, netClient.statusMessage, null, null);
   };
 
@@ -208,7 +228,7 @@ async function bootstrap(): Promise<void> {
     canvas.style.display = 'none';
     router.navigate({ page: 'controller', roomCode: cleanCode }, { silent: true });
     controllerUI.reset();
-    netClient.connect(cleanCode, 'controller', nickname, codex.exportProfile(0), getSavedColorIndex(), getSavedHatId());
+    netClient.connect(cleanCode, 'controller', nickname, codex.exportProfile(0), getSavedColorIndex(), getSavedHatId(), getSavedEyeId());
     controllerUI.setConnectionStatus(netClient.status, netClient.statusMessage);
     controllerUI.render(uiRoot, cleanCode);
   };
@@ -613,6 +633,29 @@ async function bootstrap(): Promise<void> {
     router,
     netHost,
     netClient,
+    music,
+  };
+
+  const syncMusicMood = () => {
+    if (appMode === 'controller') {
+      music.setMood('none', false);
+      return;
+    }
+    let phase: string = match.phase;
+    let timeRemaining = match.roundController?.ctx.timeRemaining ?? 99;
+    if (appMode === 'remote_game') {
+      phase = netClient.latestRoomState?.phase ?? 'LOBBY';
+      timeRemaining = remoteRenderer.latestSnapshot?.timeRemaining ?? 99;
+    }
+    let mood: MusicMood = 'lobby';
+    let urgent = false;
+    if (phase === 'ROUND_ACTIVE' || phase === 'ROUND_INTRO') {
+      mood = 'round';
+      urgent = phase === 'ROUND_ACTIVE' && timeRemaining <= 10;
+    } else if (phase === 'MODE_VOTE' || phase === 'CHAOS_DRAFT') {
+      mood = 'draft';
+    }
+    music.setMood(mood, urgent);
   };
 
   let lastFrame = performance.now();
@@ -621,6 +664,7 @@ async function bootstrap(): Promise<void> {
     lastFrame = now;
 
     pauseMenu.tickGamepad();
+    syncMusicMood();
 
     if (appMode === 'host_or_local') {
       if (match.phase === 'MODE_VOTE' && !pauseMenu.isOpen()) {

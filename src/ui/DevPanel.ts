@@ -7,6 +7,7 @@ import {
 import { t } from '../core/i18n';
 import { CHAOS_CATEGORY_COLORS, ChaosCategory } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
+import { bindArcadeSelects, closeActiveArcadeSelect, renderArcadeSelectHtml } from './ArcadeSelect';
 
 const DEV_CATEGORIES: Array<'ALL' | ChaosCategory> = [
   'ALL',
@@ -53,6 +54,7 @@ export class DevPanel {
   }
 
   public render(): void {
+    closeActiveArcadeSelect();
     if (!this.open) {
       this.container.innerHTML = '';
       return;
@@ -73,25 +75,19 @@ export class DevPanel {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
             <label style="font-size:11px; font-weight:900; display:block; margin-bottom:3px;">${t('lobby.modePool').toUpperCase()} (20)</label>
-            <select class="lobby-select" data-dev="mode">
-              ${reg.modes
-                .map(
-                  (m) =>
-                    `<option value="${m.id}" ${m.id === this.selectedModeId ? 'selected' : ''}>${localizeModeName(m)}</option>`
-                )
-                .join('')}
-            </select>
+            ${renderArcadeSelectHtml({
+              dataAttr: 'data-dev="mode"',
+              value: this.selectedModeId,
+              options: reg.modes.map((m) => ({ value: m.id, label: localizeModeName(m) })),
+            })}
           </div>
           <div>
             <label style="font-size:11px; font-weight:900; display:block; margin-bottom:3px;">${t('lobby.mapPool').toUpperCase()} (12)</label>
-            <select class="lobby-select" data-dev="map">
-              ${reg.maps
-                .map(
-                  (m) =>
-                    `<option value="${m.id}" ${m.id === this.selectedMapId ? 'selected' : ''}>${localizeMapName(m)}</option>`
-                )
-                .join('')}
-            </select>
+            ${renderArcadeSelectHtml({
+              dataAttr: 'data-dev="map"',
+              value: this.selectedMapId,
+              options: reg.maps.map((m) => ({ value: m.id, label: localizeMapName(m) })),
+            })}
           </div>
         </div>
 
@@ -139,12 +135,14 @@ export class DevPanel {
       this.close();
     });
 
-    this.container.querySelector<HTMLSelectElement>('[data-dev="mode"]')?.addEventListener('change', (e) => {
-      this.selectedModeId = (e.target as HTMLSelectElement).value;
+    bindArcadeSelects(this.container, '[data-dev="mode"]', (_el, nextVal) => {
+      this.selectedModeId = nextVal;
+      this.match.audio.playUiClick();
     });
 
-    this.container.querySelector<HTMLSelectElement>('[data-dev="map"]')?.addEventListener('change', (e) => {
-      this.selectedMapId = (e.target as HTMLSelectElement).value;
+    bindArcadeSelects(this.container, '[data-dev="map"]', (_el, nextVal) => {
+      this.selectedMapId = nextVal;
+      this.match.audio.playUiClick();
     });
 
     this.container.querySelector('[data-dev="clear-cards"]')?.addEventListener('click', () => {

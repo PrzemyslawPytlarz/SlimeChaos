@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { ArenaCamera } from '../arena/ArenaCamera';
 import { BaseArena } from '../arena/BaseArena';
-import { CosmeticHatId, sanitizeCosmeticHatId } from '../core/cosmetics';
+import {
+  CosmeticHatId,
+  EyeStyleId,
+  sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
+} from '../core/cosmetics';
 import { AudioManager } from '../core/AudioManager';
 import { ContentRegistry } from '../core/ContentRegistry';
 import { getArenaScaleForPlayerCount } from '../core/MatchSettings';
@@ -9,6 +14,7 @@ import { getSlimeColor, PlayerId, PlayerSlotConfig } from '../core/types';
 import { ArenaEntities } from '../match/ArenaEntities';
 import {
   getNearestLobbyStation,
+  LOBBY_CAMERA_HALF_EXTENT,
   LobbyEnvironment3D,
   LobbyStationId,
 } from '../match/LobbyWorld';
@@ -44,6 +50,7 @@ interface RemoteLobbyVisual {
   curYaw: number;
   colorIndex: number;
   hatId: CosmeticHatId;
+  eyeId: EyeStyleId;
   target: LobbyPlayerNetSnapshot | null;
   initialized: boolean;
 }
@@ -77,6 +84,7 @@ export class RemoteGameRenderer {
   private ringMesh: THREE.Mesh | null = null;
   private beamMesh: THREE.Mesh | null = null;
   private beamImpactRing: THREE.Mesh | null = null;
+  private beamChargeDisc: THREE.Mesh | null = null;
   private discoGroup: THREE.Group | null = null;
   private eyeGroup: THREE.Group | null = null;
   private eyeIrisMat: THREE.MeshStandardMaterial | null = null;
@@ -104,7 +112,7 @@ export class RemoteGameRenderer {
     this.lobbyElapsed = 0;
     this.lastLobbyTick = -1;
     this.camera.resetEffects();
-    this.camera.setMode('gameplay', 6.4);
+    this.camera.setMode('gameplay', LOBBY_CAMERA_HALF_EXTENT);
   }
 
   public isLobbyMounted(): boolean {
@@ -117,6 +125,25 @@ export class RemoteGameRenderer {
       return;
     }
     this.lastLobbyTick = snap.tick;
+    if (this.lobbyEnv) {
+      if (snap.ball) {
+        this.lobbyEnv.setSoccerBallTransform(
+          snap.ball.x,
+          snap.ball.y,
+          snap.ball.z,
+          snap.ball.qx,
+          snap.ball.qy,
+          snap.ball.qz,
+          snap.ball.qw
+        );
+      }
+      if (snap.goals) {
+        this.lobbyEnv.setGoalScores(snap.goals[0], snap.goals[1]);
+      }
+      if (snap.bouncePulse && snap.bouncePulse > 0) {
+        this.lobbyEnv.triggerBouncePadPulse();
+      }
+    }
     const activeIds = new Set(snap.players.map((p) => p.id));
 
     for (const [id, lp] of this.lobbyPlayers) {
@@ -132,8 +159,10 @@ export class RemoteGameRenderer {
       if (!lp) {
         const col = getSlimeColor(ps.colorIndex, ps.id);
         const hatId = sanitizeCosmeticHatId(ps.hatId);
+        const eyeId = sanitizeEyeStyleId(ps.eyeId);
         const mesh = new CharacterMesh(`P${ps.id + 1}`, col.hex, col.css);
         mesh.setCosmeticHat(hatId);
+        mesh.setEyeStyle(eyeId);
         mesh.addToScene(this.scene);
         lp = {
           id: ps.id,
@@ -144,6 +173,7 @@ export class RemoteGameRenderer {
           curYaw: ps.yaw,
           colorIndex: ps.colorIndex,
           hatId,
+          eyeId,
           target: ps,
           initialized: true,
         };
@@ -158,6 +188,11 @@ export class RemoteGameRenderer {
         if (lp.hatId !== nextHat) {
           lp.hatId = nextHat;
           lp.mesh.setCosmeticHat(nextHat);
+        }
+        const nextEye = sanitizeEyeStyleId(ps.eyeId);
+        if (lp.eyeId !== nextEye) {
+          lp.eyeId = nextEye;
+          lp.mesh.setEyeStyle(nextEye);
         }
       }
     }
@@ -200,6 +235,8 @@ export class RemoteGameRenderer {
         z: 0,
       };
       const mesh = new CharacterMesh(slot.name, col.hex, col.css);
+      mesh.setCosmeticHat(sanitizeCosmeticHatId(slot.hatId));
+      mesh.setEyeStyle(sanitizeEyeStyleId(slot.eyeId));
       mesh.addToScene(this.scene);
       this.players.set(slot.id, {
         id: slot.id,
@@ -238,7 +275,12 @@ export class RemoteGameRenderer {
       rp.mesh.setVisible(ps.alive);
       rp.mesh.setScaleMultiplier(ps.scale);
       rp.mesh.setSnapshotHat(ps.hat);
+      rp.mesh.setSnapshotHeldItem(ps.held ?? 'none');
       rp.mesh.setBodyTint(ps.tint);
+      rp.mesh.setTeamColor(ps.teamColor ?? null);
+      if (typeof ps.teamColor === 'number') {
+        this.playerColorHexMap.set(ps.id, ps.teamColor);
+      }
       rp.mesh.setOpacity(ps.opacity);
       rp.mesh.setBubbleVisible(ps.bubble, ps.bubbleColor);
       rp.mesh.setOverheadTag(ps.tag);
@@ -554,37 +596,75 @@ export class RemoteGameRenderer {
       perch.position.set(0, 5.5, -7.8);
       this.beamMesh = new THREE.Mesh(
         new THREE.CylinderGeometry(0.48, 0.48, 12, 16),
-        new THREE.MeshBasicMaterial({ color: 0xff2e63, transparent: true, opacity: 0.85 })
+        new THREE.MeshBasicMaterial({ color: 0xffd43b, transparent: true, opacity: 0.18 })
       );
       this.beamMesh.position.set(0, 5.8, 0);
-      const ringGeo = new THREE.RingGeometry(0.55, 0.95, 24);
+      const ringGeo = new THREE.RingGeometry(1.16, 1.36, 32);
       ringGeo.rotateX(-Math.PI / 2);
       this.beamImpactRing = new THREE.Mesh(
         ringGeo,
         new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide })
       );
       this.beamImpactRing.position.set(0, 0.09, 0);
-      this.modePropGroup.add(perch, this.beamMesh, this.beamImpactRing);
+      const discGeo = new THREE.CircleGeometry(1.18, 32);
+      discGeo.rotateX(-Math.PI / 2);
+      this.beamChargeDisc = new THREE.Mesh(
+        discGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffd43b,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+        })
+      );
+      this.beamChargeDisc.position.set(0, 0.075, 0);
+      this.modePropGroup.add(perch, this.beamMesh, this.beamImpactRing, this.beamChargeDisc);
     } else if (modeId === 'laser_disco') {
       const beamLen = (this.arena?.halfExtent ?? 7.5) * 2.26;
+      const beamHeights = [0.55, 1.32, 2.08, 2.85];
       this.discoGroup = new THREE.Group();
       const hub = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.6, 0.75, 1.2, 16),
+        new THREE.CylinderGeometry(0.55, 0.78, 3.25, 16),
         new THREE.MeshStandardMaterial({
           color: 0x22263a,
           emissive: 0xff2e93,
-          emissiveIntensity: 0.4,
+          emissiveIntensity: 0.42,
         })
       );
-      hub.position.y = 0.6;
-      const beamMat = new THREE.MeshBasicMaterial({ color: 0xff1e7a });
-      const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, beamLen, 10), beamMat);
-      b1.rotation.z = Math.PI / 2;
-      b1.position.y = 0.52;
-      const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, beamLen, 10), beamMat);
-      b2.rotation.x = Math.PI / 2;
-      b2.position.y = 0.52;
-      this.discoGroup.add(hub, b1, b2);
+      hub.position.y = 1.62;
+      this.discoGroup.add(hub);
+
+      const beamMatPrimary = new THREE.MeshBasicMaterial({ color: 0xff1e7a });
+      const beamMatAccent = new THREE.MeshBasicMaterial({ color: 0xff5cf4 });
+      const curtainMat = new THREE.MeshBasicMaterial({
+        color: 0xff1e7a,
+        transparent: true,
+        opacity: 0.2,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const curtainH = beamHeights[beamHeights.length - 1] - beamHeights[0];
+      const curtainMidY = (beamHeights[beamHeights.length - 1] + beamHeights[0]) * 0.5;
+      const c1 = new THREE.Mesh(new THREE.PlaneGeometry(beamLen, curtainH), curtainMat);
+      c1.position.y = curtainMidY;
+      const c2 = new THREE.Mesh(new THREE.PlaneGeometry(beamLen, curtainH), curtainMat);
+      c2.rotation.y = Math.PI / 2;
+      c2.position.y = curtainMidY;
+      this.discoGroup.add(c1, c2);
+
+      beamHeights.forEach((by, idx) => {
+        const mat = idx % 2 === 0 ? beamMatPrimary : beamMatAccent;
+        const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, beamLen, 10), mat);
+        b1.rotation.z = Math.PI / 2;
+        b1.position.y = by;
+        const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, beamLen, 10), mat);
+        b2.rotation.x = Math.PI / 2;
+        b2.position.y = by;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 8, 18), mat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = by;
+        this.discoGroup!.add(b1, b2, ring);
+      });
       this.modePropGroup.add(this.discoGroup);
     } else if (modeId === 'red_light_green_light') {
       this.eyeGroup = new THREE.Group();
@@ -645,11 +725,54 @@ export class RemoteGameRenderer {
       this.ringMesh.scale.setScalar(Math.max(0.5, mv.ringRadius));
     }
     if (this.beamMesh && this.beamImpactRing && typeof mv.beamX === 'number' && typeof mv.beamZ === 'number') {
-      const r = mv.beamOvercharged ? 1.25 : 0.72;
+      const state = mv.beamState ?? (mv.beamOvercharged ? 'fire' : 'aim');
+      const prog = Math.max(0, Math.min(1, mv.beamProgress ?? 0));
+      const beamMat = this.beamMesh.material as THREE.MeshBasicMaterial;
+      const ringMat = this.beamImpactRing.material as THREE.MeshBasicMaterial;
+      const discMat = this.beamChargeDisc
+        ? (this.beamChargeDisc.material as THREE.MeshBasicMaterial)
+        : null;
+
       this.beamMesh.position.set(mv.beamX, 5.8, mv.beamZ);
-      this.beamMesh.scale.set(r * 1.4, 1, r * 1.4);
       this.beamImpactRing.position.set(mv.beamX, 0.09, mv.beamZ);
-      this.beamImpactRing.scale.setScalar(r * 1.25);
+      this.beamChargeDisc?.position.set(mv.beamX, 0.075, mv.beamZ);
+
+      if (state === 'aim') {
+        this.beamMesh.scale.set(0.16, 1, 0.16);
+        beamMat.color.setHex(0xffd43b);
+        beamMat.opacity = 0.18 + prog * 0.14;
+        ringMat.color.setHex(prog > 0.75 ? 0xff8c1a : 0xffbe0b);
+        this.beamImpactRing.scale.setScalar(1);
+        if (this.beamChargeDisc && discMat) {
+          discMat.color.setHex(prog > 0.75 ? 0xff8c1a : 0xffd43b);
+          discMat.opacity = 0.22 + prog * 0.24;
+          this.beamChargeDisc.scale.setScalar(0.1 + prog * 0.84);
+        }
+      } else if (state === 'charge') {
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 42);
+        this.beamMesh.scale.set(0.32 + prog * 0.28, 1, 0.32 + prog * 0.28);
+        beamMat.color.setHex(pulse > 0.5 ? 0xff5400 : 0xffd43b);
+        beamMat.opacity = 0.45 + prog * 0.3;
+        ringMat.color.setHex(pulse > 0.5 ? 0xff2e63 : 0xffd43b);
+        this.beamImpactRing.scale.setScalar(1 + pulse * 0.05);
+        if (this.beamChargeDisc && discMat) {
+          discMat.color.setHex(0xff5400);
+          discMat.opacity = 0.52 + pulse * 0.24;
+          this.beamChargeDisc.scale.setScalar(0.94 + prog * 0.06);
+        }
+      } else {
+        const blastScale = 1.32 / 0.48;
+        this.beamMesh.scale.set(blastScale, 1, blastScale);
+        beamMat.color.setHex(0xff2e63);
+        beamMat.opacity = 0.92;
+        ringMat.color.setHex(0xff2e63);
+        this.beamImpactRing.scale.setScalar(1.06);
+        if (this.beamChargeDisc && discMat) {
+          discMat.color.setHex(0xff2e63);
+          discMat.opacity = 0.82;
+          this.beamChargeDisc.scale.setScalar(1.0);
+        }
+      }
     }
     if (this.discoGroup && typeof mv.discoAngle === 'number') {
       this.discoGroup.rotation.y = mv.discoAngle;
@@ -684,6 +807,7 @@ export class RemoteGameRenderer {
     this.ringMesh = null;
     this.beamMesh = null;
     this.beamImpactRing = null;
+    this.beamChargeDisc = null;
     this.discoGroup = null;
     this.eyeGroup = null;
     this.eyeIrisMat = null;

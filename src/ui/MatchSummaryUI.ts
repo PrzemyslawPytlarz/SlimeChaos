@@ -1,8 +1,9 @@
-import { sanitizeCosmeticHatId } from '../core/cosmetics';
+import { sanitizeCosmeticHatId, sanitizeEyeStyleId } from '../core/cosmetics';
 import { localizeCardName } from '../core/contentI18n';
 import { t } from '../core/i18n';
 import { CHAOS_CATEGORY_COLORS, getSlotPalette } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
+import { formatFunStatAward } from '../match/MatchStatsTracker';
 import { Wardrobe3DRenderer, WardrobePreviewEntry } from './Wardrobe3DRenderer';
 
 export class MatchSummaryUI {
@@ -40,6 +41,8 @@ export class MatchSummaryUI {
                 const pal = getSlotPalette(slot);
                 const pts = this.match.matchScores.get(slot.id) ?? 0;
                 const rankClass = idx === 0 ? 'rank-1' : idx === 1 ? 'rank-2' : idx === 2 ? 'rank-3' : '';
+                const award = this.match.matchAwards[String(slot.id)];
+                const funBadge = award ? formatFunStatAward(award) : null;
                 return `
                   <div class="podium-card ${rankClass}">
                     <div class="podium-rank-row">
@@ -51,6 +54,16 @@ export class MatchSummaryUI {
                     </div>
                     <div class="podium-name">${escapeHtml(slot.name)}</div>
                     <div class="podium-pts" style="color:${pal.cssDark};">${pts} ${t('roundEnd.pts')}</div>
+                    ${
+                      funBadge
+                        ? `
+                          <div class="podium-fun-stat">
+                            <span class="podium-fun-title">${escapeHtml(funBadge.title)}</span>
+                            <span class="podium-fun-detail">${escapeHtml(funBadge.detail)}</span>
+                          </div>
+                        `
+                        : ''
+                    }
                   </div>
                 `;
               })
@@ -96,6 +109,7 @@ export class MatchSummaryUI {
         colorHex: pal.hex,
         colorCss: pal.css,
         hatId: sanitizeCosmeticHatId(slot.hatId),
+        eyeId: sanitizeEyeStyleId(slot.eyeId),
         excited: false,
         spin: false,
       });

@@ -1,5 +1,5 @@
 import type { SerializedCodexProfile } from '../core/CodexPreferences';
-import type { CosmeticHatId } from '../core/cosmetics';
+import type { CosmeticHatId, EyeStyleId } from '../core/cosmetics';
 import type { MatchSettings } from '../core/MatchSettings';
 import type { RoundHudOverlayState } from '../core/RoundContext';
 import type {
@@ -11,12 +11,13 @@ import type {
   RemotePlayerInfo,
   RoundOutcome,
 } from '../core/types';
-import type { CharacterHatType } from '../player/CharacterMesh';
+import type { PlayerFunStatAward } from '../match/MatchStatsTracker';
+import type { CharacterHatType, HeldItemType } from '../player/CharacterMesh';
 import type { PlayerInputFrame } from '../player/InputProvider';
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 4;
-export const PEER_ID_PREFIX = 'chaos-cards-party-slime-fpg9x4-room-';
+export const PEER_ID_PREFIX = 'slime-chaos-game-fpg9x4-room-';
 
 export function generateRoomCode(): string {
   let out = '';
@@ -55,7 +56,9 @@ export interface PlayerNetSnapshot {
   grounded: boolean;
   scale: number;
   hat: CharacterHatType;
+  held?: HeldItemType;
   tint: number | null;
+  teamColor?: number | null;
   opacity: number;
   bubble: boolean;
   bubbleColor: number;
@@ -135,6 +138,8 @@ export interface ModeVisualsNetSnapshot {
   beamX?: number;
   beamZ?: number;
   beamOvercharged?: boolean;
+  beamState?: 'aim' | 'charge' | 'fire';
+  beamProgress?: number;
   discoAngle?: number;
   lightState?: 'green' | 'yellow' | 'red';
   hillX?: number;
@@ -155,12 +160,26 @@ export interface LobbyPlayerNetSnapshot {
   grounded: boolean;
   colorIndex: number;
   hatId?: CosmeticHatId;
+  eyeId?: EyeStyleId;
+}
+
+export interface LobbyBallNetSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
 }
 
 export interface LobbyWorldNetSnapshot {
   tick: number;
   lobbyScale?: number;
   players: LobbyPlayerNetSnapshot[];
+  ball?: LobbyBallNetSnapshot;
+  goals?: [number, number];
+  bouncePulse?: number;
 }
 
 export interface WorldNetSnapshot {
@@ -239,6 +258,7 @@ export interface SerializedRoomState {
   currentRoundIndex: number;
   totalPlannedRounds: number;
   isSuddenDeath: boolean;
+  isTeamRound?: boolean;
   currentModeId: string;
   currentMapId: string;
   activeCardIds: string[];
@@ -246,6 +266,8 @@ export interface SerializedRoomState {
   previousMatchScores: Record<string, number>;
   roundEndElapsed: number;
   lastRoundOutcome: RoundOutcome | null;
+  playerAwards?: Record<string, PlayerFunStatAward>;
+  unlockedHatsByPlayer?: Record<string, CosmeticHatId[]>;
   modeVote: SerializedModeVoteState | null;
   draft: SerializedDraftState | null;
 }
@@ -256,6 +278,8 @@ export interface ControllerStatePayload {
   playerName: string;
   colorIndex: number;
   hatId?: CosmeticHatId;
+  eyeId?: EyeStyleId;
+  unlockedHats?: CosmeticHatId[];
   takenColorIndices: number[];
   nearStation: 'settings' | 'wardrobe' | null;
   phase: MatchPhase;
@@ -274,6 +298,8 @@ export interface ControllerStatePayload {
   actionLabel: string | null;
   actionCooldownRatio: number;
   voteRemaining: number;
+  activeTeamCount?: number | null;
+  isTeamRound?: boolean;
   likedModeIds: string[];
   myVotePicks: string[];
   combinedVoteCounts: Record<string, number>;
@@ -299,6 +325,8 @@ export type ClientToHostMessage =
       name: string;
       colorIndex?: number;
       hatId?: CosmeticHatId;
+      eyeId?: EyeStyleId;
+      unlockedHats?: CosmeticHatId[];
       kind: ClientKind;
       codexProfile: SerializedCodexProfile;
     }
@@ -312,6 +340,7 @@ export type ClientToHostMessage =
       name?: string;
       colorIndex?: number;
       hatId?: CosmeticHatId;
+      eyeId?: EyeStyleId;
     }
   | {
       type: 'C2H_VOTE_PICK';

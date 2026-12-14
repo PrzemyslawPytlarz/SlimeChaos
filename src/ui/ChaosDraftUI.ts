@@ -1,4 +1,4 @@
-import { sanitizeCosmeticHatId } from '../core/cosmetics';
+import { sanitizeCosmeticHatId, sanitizeEyeStyleId } from '../core/cosmetics';
 import { localizeCardDesc, localizeCardName, localizeCategory } from '../core/contentI18n';
 import { t } from '../core/i18n';
 import { CHAOS_CATEGORY_COLORS, getSlotPalette } from '../core/types';
@@ -176,6 +176,7 @@ export class ChaosDraftUI {
           colorHex: pal.hex,
           colorCss: pal.css,
           hatId: sanitizeCosmeticHatId(slot?.hatId),
+          eyeId: sanitizeEyeStyleId(slot?.eyeId),
           excited: false,
           dimmed: isDimmed,
           spin: false,

@@ -5,7 +5,7 @@ import { BaseArena, MapMetadata } from '../arena/BaseArena';
 import { BaseChaosCard, ChaosCardDefinition } from '../chaosCards/BaseChaosCard';
 import { AudioManager } from '../core/AudioManager';
 import { getArenaScaleForPlayerCount } from '../core/MatchSettings';
-import { PlayerRuntimeView, RoundContext, RoundHudOverlayState } from '../core/RoundContext';
+import { KillFeedEntry, PlayerRuntimeView, RoundContext, RoundHudOverlayState } from '../core/RoundContext';
 import { PlayerId, PlayerSlotConfig, RoundOutcome } from '../core/types';
 import { BaseGameMode, ModeMetadata } from '../modes/BaseGameMode';
 import type { ModeVisualsNetSnapshot, NetGameEvent, WorldNetSnapshot } from '../net/NetProtocol';
@@ -13,6 +13,8 @@ import { InputProvider, PlayerInputFrame } from '../player/InputProvider';
 import { PlayerController } from '../player/PlayerController';
 import { createBasePlayerStats } from '../player/PlayerStats';
 import { ArenaEntities } from './ArenaEntities';
+import { MatchStatsTracker } from './MatchStatsTracker';
+import { getTeamDisplayName, getTeamPalette } from './TeamAssignment';
 
 export const FIXED_PHYSICS_DT = 1 / 60;
 export const PRE_ROUND_FREEZE_SECONDS = 1.85;
@@ -31,6 +33,10 @@ export interface RoundConfig {
   isFinalRound: boolean;
   doubleFinalRoundPoints: boolean;
   isSuddenDeath: boolean;
+  playerJumps?: number;
+  statsTracker?: MatchStatsTracker;
+  teamAssignments?: ReadonlyMap<PlayerId, number>;
+  teamCount?: number;
 }
 
 export class RoundController {
@@ -54,6 +60,9 @@ export class RoundController {
   private accumulator = 0;
   private bannerTimer = 0;
   private contactCooldowns: Map<string, number> = new Map();
+  private lastAttackerByVictim: Map<PlayerId, { killerId: PlayerId; timer: number }> = new Map();
+  private killFeedQueue: Array<KillFeedEntry & { ttl: number }> = [];
+  private nextKillFeedId = 1;
   private lastCountdownBeep = 4;
   private disposed = false;
   private netEventListener: ((event: NetGameEvent) => void) | null = null;
@@ -99,14 +108,29 @@ export class RoundController {
     );
     this.entities = new ArenaEntities(scene);
 
-    // Spawn players with combined Chaos Card stats
+    // Spawn players with configured base jump count + combined Chaos Card stats
     const baseStats = createBasePlayerStats();
+    if (typeof config.playerJumps === 'number') {
+      baseStats.maxAirJumps = Math.max(0, Math.round(config.playerJumps) - 1);
+    }
     for (const card of this.activeCards) {
       card.modifyPlayerStats(baseStats);
     }
 
-    config.playerSlots.forEach((slot, idx) => {
-      const sp = this.arena.spawnPoints[idx % this.arena.spawnPoints.length] ?? { x: 0, y: 1.5, z: 0 };
+    const teamMap = config.teamAssignments;
+    const isTeamRound = Boolean(teamMap && teamMap.size > 0 && (config.teamCount ?? 0) >= 2);
+    const teamCount = isTeamRound ? (config.teamCount ?? 2) : 0;
+
+    // Order spawn points angularly when playing in Teams so teammates spawn together on the same side!
+    const orderedSpawns = isTeamRound
+      ? [...this.arena.spawnPoints].sort((a, b) => Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x))
+      : this.arena.spawnPoints;
+    const orderedSlots = isTeamRound
+      ? [...config.playerSlots].sort((a, b) => (teamMap!.get(a.id) ?? 0) - (teamMap!.get(b.id) ?? 0))
+      : [...config.playerSlots];
+
+    orderedSlots.forEach((slot, idx) => {
+      const sp = orderedSpawns[idx % orderedSpawns.length] ?? { x: 0, y: 1.5, z: 0 };
       const player = new PlayerController(
         slot.id,
         slot.name,
@@ -117,8 +141,13 @@ export class RoundController {
         scene,
         audio,
         slot.colorIndex,
-        slot.hatId
+        slot.hatId,
+        slot.eyeId
       );
+      if (isTeamRound) {
+        const tid = teamMap!.get(slot.id) ?? 0;
+        player.setTeam(tid, getTeamPalette(tid).hex);
+      }
       player.applyStats({ ...baseStats });
       this.players.push(player);
     });
@@ -127,10 +156,13 @@ export class RoundController {
       bannerText: 'GET READY!',
       bannerColor: '#FFB703',
       modeStatusText: null,
+      modeProgress: null,
       showStandings: config.modeMeta.showStandings,
       standings: [],
       actionLabel: this.computeHudActionLabel(),
       actionCooldownRatio: 0,
+      killFeed: [],
+      isTeamRound,
     };
 
     const activeCardIds = config.cardDefs.map((c) => c.id);
@@ -144,6 +176,8 @@ export class RoundController {
       players: this.players,
       activeCardIds,
       roundDuration: config.roundDuration,
+      isTeamRound,
+      teamCount,
       elapsed: 0,
       timeRemaining: config.roundDuration,
       timeScale: 1.0,
@@ -161,6 +195,15 @@ export class RoundController {
       respawnPlayer: (pid) => this.handleRespawn(pid),
       getPlayer: (pid) => this.players.find((p) => p.id === pid),
       getAlivePlayers: () => this.players.filter((p) => p.alive),
+      areTeammates: (aId, bId) => {
+        if (!isTeamRound || aId === bId) return false;
+        const pa = this.players.find((p) => p.id === aId);
+        const pb = this.players.find((p) => p.id === bId);
+        return pa !== undefined && pb !== undefined && pa.teamId !== null && pa.teamId === pb.teamId;
+      },
+      getTeamColorHex: (tid) => getTeamPalette(tid).hex,
+      getTeamColorCss: (tid) => getTeamPalette(tid).css,
+      getTeamName: (tid) => getTeamDisplayName(tid),
       hasCard: (cardId) => activeCardIds.includes(cardId),
       setBanner: (text, color = '#FFB703') => {
         this.ctx.hud.bannerText = text;
@@ -357,6 +400,7 @@ export class RoundController {
       };
 
       if (frame.actionPressed) {
+        this.config.statsTracker?.recordAction(p.id);
         this.dispatchPlayerAction(p);
       }
 
@@ -377,9 +421,30 @@ export class RoundController {
 
       const { jumped } = p.fixedUpdate(dt, frame, true, worldResolver, rivals);
       if (jumped) {
+        this.config.statsTracker?.recordJump(p.id);
         for (const card of this.activeCards) {
           card.onPlayerJump(this.ctx, p);
         }
+      }
+      this.config.statsTracker?.recordMotionTick(p.id, dt, p.getSpeedHorizontal(), p.isGrounded);
+    }
+
+    // Decay recent-attacker tracking & Kill Feed toasts
+    for (const [vid, info] of this.lastAttackerByVictim) {
+      info.timer -= dt;
+      if (info.timer <= 0) this.lastAttackerByVictim.delete(vid);
+    }
+    if (this.killFeedQueue.length > 0) {
+      let changed = false;
+      for (let i = this.killFeedQueue.length - 1; i >= 0; i--) {
+        this.killFeedQueue[i].ttl -= dt;
+        if (this.killFeedQueue[i].ttl <= 0) {
+          this.killFeedQueue.splice(i, 1);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.syncKillFeedHud();
       }
     }
 
@@ -477,9 +542,12 @@ export class RoundController {
         if (dist <= touchDist && dist > 0.0001) {
           const nx = dx / dist;
           const nz = dz / dist;
+          const teammates = this.ctx.areTeammates(a.id, b.id);
 
-          // Notify mode (Hot Potato, Crown Hoarder, Zombie Tag, Vampire Arena, Gold Rush)
-          this.mode.onPlayerCollision(this.ctx, a, b);
+          // Notify mode only for rival collisions (no friendly-fire steals/bites/bomb passes!)
+          if (!teammates) {
+            this.mode.onPlayerCollision(this.ctx, a, b);
+          }
 
           const va = a.getVelocity();
           const vb = b.getVelocity();
@@ -500,19 +568,26 @@ export class RoundController {
           const aWalksIntoB = va.x * nx + va.z * nz;
           const bWalksIntoA = -(vb.x * nx + vb.z * nz);
 
+          const shoveScale = teammates ? 0.35 : 0.95;
           if (aWalksIntoB > 0.45) {
-            const shove = Math.min(3.4, aWalksIntoB * 0.95 * ratioAtoB) * Math.min(1, dt * 18);
+            const shove = Math.min(3.4, aWalksIntoB * shoveScale * ratioAtoB) * Math.min(1, dt * 18);
             b.applyBodyShove(nx * shove, nz * shove);
           }
           if (bWalksIntoA > 0.45) {
-            const shove = Math.min(3.4, bWalksIntoA * 0.95 * ratioBtoA) * Math.min(1, dt * 18);
+            const shove = Math.min(3.4, bWalksIntoA * shoveScale * ratioBtoA) * Math.min(1, dt * 18);
             a.applyBodyShove(-nx * shove, -nz * shove);
           }
+
+          // Teammates never trigger Sumo knockback or friendly-fire bumps!
+          if (teammates) continue;
 
           // 2. Initial impact bump (with per-pair cooldown so it triggers crisply once per clash)
           const pairKey = `${a.id}_${b.id}`;
           if (!this.contactCooldowns.has(pairKey) && closingSpeed > 0.55) {
             this.contactCooldowns.set(pairKey, 0.3);
+            this.config.statsTracker?.recordBump(a.id, b.id);
+            this.lastAttackerByVictim.set(b.id, { killerId: a.id, timer: 4.0 });
+            this.lastAttackerByVictim.set(a.id, { killerId: b.id, timer: 4.0 });
 
             if (isSumo) {
               // Strong high-impact Sumo Knockout knockback (~3.95x stronger than gentle bump)
@@ -563,9 +638,49 @@ export class RoundController {
     }
   }
 
+  private syncKillFeedHud(): void {
+    this.ctx.hud.killFeed = this.killFeedQueue.map(({ id, killerName, killerColor, victimName, victimColor }) => ({
+      id,
+      killerName,
+      killerColor,
+      victimName,
+      victimColor,
+    }));
+  }
+
   private handleElimination(playerId: PlayerId, killerId: PlayerId | null, cause?: string): void {
     const victim = this.players.find((p) => p.id === playerId);
     if (!victim || !victim.alive) return;
+
+    // Attribute knockoff falls within 4s of a shove/bump to the attacker
+    let resolvedKillerId = killerId;
+    if (resolvedKillerId === null) {
+      const recent = this.lastAttackerByVictim.get(victim.id);
+      if (recent && recent.killerId !== victim.id) {
+        resolvedKillerId = recent.killerId;
+      }
+    }
+    this.lastAttackerByVictim.delete(victim.id);
+
+    const isVoidFall = cause === 'Fell into the Void';
+    this.config.statsTracker?.recordElimination(victim.id, resolvedKillerId, isVoidFall);
+
+    const killer =
+      resolvedKillerId !== null && resolvedKillerId !== victim.id
+        ? this.players.find((p) => p.id === resolvedKillerId) ?? null
+        : null;
+    this.killFeedQueue.push({
+      id: this.nextKillFeedId++,
+      killerName: killer?.name,
+      killerColor: killer?.colorCss,
+      victimName: victim.name,
+      victimColor: victim.colorCss,
+      ttl: 2.8,
+    });
+    while (this.killFeedQueue.length > 3) {
+      this.killFeedQueue.shift();
+    }
+    this.syncKillFeedHud();
 
     const pos = victim.getPosition();
     // 16-piece 3D tumbling gib shatter VFX!
@@ -630,6 +745,7 @@ export class RoundController {
 
     for (const p of this.players) {
       if (!p.alive || p.movementLocked) continue;
+      if (sourcePlayerId !== null && this.ctx.areTeammates(sourcePlayerId, p.id)) continue;
       const pos = p.getPosition();
       const dx = pos.x - x;
       const dz = pos.z - z;
@@ -709,6 +825,12 @@ export class RoundController {
       modeVisuals.beamX = Number(md.beamX.toFixed(2));
       modeVisuals.beamZ = Number(md.beamZ.toFixed(2));
       modeVisuals.beamOvercharged = Boolean(md.beamOvercharged);
+      if (md.beamState === 'aim' || md.beamState === 'charge' || md.beamState === 'fire') {
+        modeVisuals.beamState = md.beamState;
+      }
+      if (typeof md.beamProgress === 'number') {
+        modeVisuals.beamProgress = Number(md.beamProgress.toFixed(3));
+      }
     }
     if (typeof md.discoAngle === 'number') modeVisuals.discoAngle = Number(md.discoAngle.toFixed(3));
     if (md.lightState === 'green' || md.lightState === 'yellow' || md.lightState === 'red') {

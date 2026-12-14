@@ -1,5 +1,11 @@
-import { CosmeticHatId, sanitizeCosmeticHatId } from './cosmetics';
+import {
+  CosmeticHatId,
+  EyeStyleId,
+  sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
+} from './cosmetics';
 import { t } from './i18n';
+import type { TeamCountMode } from '../match/TeamAssignment';
 import {
   ConflictPolicy,
   MAX_PLAYERS,
@@ -11,26 +17,32 @@ import {
 
 export interface MatchSettings {
   players: PlayerSlotConfig[];
-  picksPerPlayer: number; // 1..4 (default 2)
+  picksPerPlayer: number; // 1..12 (default 2)
   cleanFirstRound: boolean; // default true
-  roundTimerSeconds: number; // 15..60 (hard max 60)
-  cardsPerDraft: number; // 3..6 (default 5)
+  roundTimerSeconds: number; // 10..180 (default 40)
+  cardsPerDraft: number; // 2..10 (default 5)
+  playerJumps: number; // 1..5 (default 2 = double jump)
   conflictPolicy: ConflictPolicy; // 'BLOCK' | 'REPLACE'
   doubleFinalRoundPoints: boolean; // default true
+  teamCountMode: TeamCountMode; // 'auto' | 2 | 3 | 4 (default 'auto')
+  fairTeamsOnly: boolean; // default true (require equal team sizes)
   modeRotation: 'vote_pool' | string; // 'vote_pool' or locked mode id
   mapRotation: 'liked_pool' | string; // 'liked_pool' or locked map id
 }
 
 export const MIN_PICKS_PER_PLAYER = 1;
-export const MAX_PICKS_PER_PLAYER = 4;
-export const MIN_ROUND_TIMER = 15;
-export const MAX_ROUND_TIMER = 60;
-export const MIN_CARDS_PER_DRAFT = 3;
-export const MAX_CARDS_PER_DRAFT = 6;
+export const MAX_PICKS_PER_PLAYER = 12;
+export const MIN_ROUND_TIMER = 10;
+export const MAX_ROUND_TIMER = 180;
+export const MIN_CARDS_PER_DRAFT = 2;
+export const MAX_CARDS_PER_DRAFT = 10;
+export const MIN_PLAYER_JUMPS = 1;
+export const MAX_PLAYER_JUMPS = 5;
 
 const HOST_NICK_STORAGE_KEY = 'ccp_host_nickname';
 const HOST_COLOR_STORAGE_KEY = 'ccp_host_color';
 const HOST_HAT_STORAGE_KEY = 'ccp_host_hat';
+const HOST_EYE_STORAGE_KEY = 'ccp_host_eye';
 
 export function getSavedHostNickname(): string {
   try {
@@ -106,6 +118,28 @@ export function saveHostHatId(hatId: CosmeticHatId): void {
   }
 }
 
+export function getSavedHostEyeId(): EyeStyleId {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return sanitizeEyeStyleId(window.localStorage.getItem(HOST_EYE_STORAGE_KEY));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'classic';
+}
+
+export function saveHostEyeId(eyeId: EyeStyleId): void {
+  const clean = sanitizeEyeStyleId(eyeId);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(HOST_EYE_STORAGE_KEY, clean);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 /**
  * Dynamic map footprint multiplier based on active player count:
  * - 1..4 players:  1.0x (15x15m)
@@ -152,6 +186,7 @@ export function createDefaultMatchSettings(): MatchSettings {
         input: 'keyboard_p1',
         colorIndex: hostColor,
         hatId: getSavedHostHatId(),
+        eyeId: getSavedHostEyeId(),
       });
     } else {
       players.push({
@@ -160,6 +195,7 @@ export function createDefaultMatchSettings(): MatchSettings {
         input: 'off',
         colorIndex: pickUnused(i),
         hatId: 'none',
+        eyeId: 'classic',
       });
     }
   }
@@ -169,8 +205,11 @@ export function createDefaultMatchSettings(): MatchSettings {
     cleanFirstRound: true,
     roundTimerSeconds: 40,
     cardsPerDraft: 5,
+    playerJumps: 2,
     conflictPolicy: 'BLOCK',
     doubleFinalRoundPoints: true,
+    teamCountMode: 'auto',
+    fairTeamsOnly: true,
     modeRotation: 'vote_pool',
     mapRotation: 'liked_pool',
   };
@@ -195,6 +234,7 @@ export function sanitizeMatchSettings(settings: MatchSettings): MatchSettings {
         SLIME_COLORS.length - 1
       ),
       hatId: sanitizeCosmeticHatId(slot?.hatId),
+      eyeId: sanitizeEyeStyleId(slot?.eyeId),
     });
   }
 
@@ -204,8 +244,18 @@ export function sanitizeMatchSettings(settings: MatchSettings): MatchSettings {
     cleanFirstRound: Boolean(settings.cleanFirstRound),
     roundTimerSeconds: clampInt(settings.roundTimerSeconds, MIN_ROUND_TIMER, MAX_ROUND_TIMER),
     cardsPerDraft: clampInt(settings.cardsPerDraft, MIN_CARDS_PER_DRAFT, MAX_CARDS_PER_DRAFT),
+    playerJumps: clampInt(
+      typeof settings.playerJumps === 'number' ? settings.playerJumps : 2,
+      MIN_PLAYER_JUMPS,
+      MAX_PLAYER_JUMPS
+    ),
     conflictPolicy: settings.conflictPolicy === 'REPLACE' ? 'REPLACE' : 'BLOCK',
     doubleFinalRoundPoints: Boolean(settings.doubleFinalRoundPoints),
+    teamCountMode:
+      settings.teamCountMode === 2 || settings.teamCountMode === 3 || settings.teamCountMode === 4
+        ? settings.teamCountMode
+        : 'auto',
+    fairTeamsOnly: settings.fairTeamsOnly !== undefined ? Boolean(settings.fairTeamsOnly) : true,
     modeRotation: settings.modeRotation || 'vote_pool',
     mapRotation: settings.mapRotation || 'liked_pool',
   };
@@ -245,4 +295,104 @@ export function awardPlacementPoints(
       survived: entry.survived,
     };
   });
+}
+
+export type MatchPresetId = 'quick_party' | 'classic_chaos' | 'total_chaos' | 'pure_skill';
+
+export interface MatchPresetRuleValues {
+  picksPerPlayer: number;
+  cleanFirstRound: boolean;
+  roundTimerSeconds: number;
+  cardsPerDraft: number;
+  playerJumps: number;
+  conflictPolicy: ConflictPolicy;
+  doubleFinalRoundPoints: boolean;
+}
+
+export interface MatchPresetDef {
+  id: MatchPresetId;
+  accent: string;
+  rules: MatchPresetRuleValues;
+}
+
+export const MATCH_PRESETS: readonly MatchPresetDef[] = [
+  {
+    id: 'quick_party',
+    accent: '#22C55E',
+    rules: {
+      picksPerPlayer: 1,
+      cleanFirstRound: true,
+      roundTimerSeconds: 30,
+      cardsPerDraft: 5,
+      playerJumps: 2,
+      conflictPolicy: 'BLOCK',
+      doubleFinalRoundPoints: true,
+    },
+  },
+  {
+    id: 'classic_chaos',
+    accent: '#00B4D8',
+    rules: {
+      picksPerPlayer: 2,
+      cleanFirstRound: true,
+      roundTimerSeconds: 40,
+      cardsPerDraft: 5,
+      playerJumps: 2,
+      conflictPolicy: 'BLOCK',
+      doubleFinalRoundPoints: true,
+    },
+  },
+  {
+    id: 'total_chaos',
+    accent: '#FF4757',
+    rules: {
+      picksPerPlayer: 4,
+      cleanFirstRound: false,
+      roundTimerSeconds: 45,
+      cardsPerDraft: 8,
+      playerJumps: 3,
+      conflictPolicy: 'REPLACE',
+      doubleFinalRoundPoints: true,
+    },
+  },
+  {
+    id: 'pure_skill',
+    accent: '#8B5CF6',
+    rules: {
+      picksPerPlayer: 1,
+      cleanFirstRound: true,
+      roundTimerSeconds: 50,
+      cardsPerDraft: 2,
+      playerJumps: 1,
+      conflictPolicy: 'BLOCK',
+      doubleFinalRoundPoints: false,
+    },
+  },
+] as const;
+
+export function applyMatchPreset(current: MatchSettings, presetId: MatchPresetId): MatchSettings {
+  const preset = MATCH_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return sanitizeMatchSettings(current);
+  return sanitizeMatchSettings({
+    ...current,
+    ...preset.rules,
+  });
+}
+
+export function detectActiveMatchPreset(settings: MatchSettings): MatchPresetId | null {
+  for (const preset of MATCH_PRESETS) {
+    const r = preset.rules;
+    if (
+      settings.picksPerPlayer === r.picksPerPlayer &&
+      settings.cleanFirstRound === r.cleanFirstRound &&
+      settings.roundTimerSeconds === r.roundTimerSeconds &&
+      settings.cardsPerDraft === r.cardsPerDraft &&
+      settings.playerJumps === r.playerJumps &&
+      settings.conflictPolicy === r.conflictPolicy &&
+      settings.doubleFinalRoundPoints === r.doubleFinalRoundPoints
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
 }

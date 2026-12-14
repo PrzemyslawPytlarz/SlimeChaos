@@ -2,58 +2,96 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { ArenaCamera } from '../arena/ArenaCamera';
 import { AudioManager } from '../core/AudioManager';
+import { SecretCosmeticHatId } from '../core/cosmetics';
 import { onLanguageChange, t } from '../core/i18n';
 import { PlayerId, PlayerSlotConfig, SLIME_COLORS } from '../core/types';
 import { LobbyWorldNetSnapshot } from '../net/NetProtocol';
 import { SoftbodyNodeHit } from '../player/CharacterMesh';
+import { buildHatMesh3D } from '../player/HatMeshFactory';
 import { createEmptyInputFrame, InputProvider, PlayerInputFrame } from '../player/InputProvider';
 import { PlayerController } from '../player/PlayerController';
 import { FIXED_PHYSICS_DT } from './RoundController';
 
 export type LobbyStationId = 'settings' | 'wardrobe';
 
-export const LOBBY_HALF_X = 6.8;
-export const LOBBY_HALF_Z = 5.4;
+export const LOBBY_HALF_X = 10.4;
+export const LOBBY_HALF_Z = 8.4;
+export const LOBBY_CAMERA_HALF_EXTENT = 9.5;
+
+export const LOBBY_PITCH_MIN_Z = -2.2;
+export const LOBBY_PITCH_MAX_Z = 3.4;
+export const LOBBY_PITCH_WALL_HEIGHT = 0.96;
+export const LOBBY_PITCH_WALL_HALF_Z = 0.12;
+
+export const LOBBY_BALL_RADIUS = 0.44;
+export const LOBBY_GOAL_Z = (LOBBY_PITCH_MIN_Z + LOBBY_PITCH_MAX_Z) * 0.5; // 0.6
+export const LOBBY_BALL_SPAWN = { x: 0, y: 0.74, z: LOBBY_GOAL_Z } as const;
+export const LOBBY_GOAL_HALF_Z = 1.65;
+export const LOBBY_GOAL_HEIGHT = 1.75;
+export const LOBBY_BOUNCE_PAD = { x: -8.7, z: 6.9, radius: 1.0 } as const;
+
+export interface LobbyParkourBlock {
+  x: number;
+  z: number;
+  hx: number;
+  hz: number;
+  height: number;
+  color: number;
+  isGoal?: boolean;
+}
+
+// Challenging 8-pillar zigzag Parkour course climbing to 7.55m -> awards the secret Lobby Crown!
+export const LOBBY_PARKOUR_BLOCKS: readonly LobbyParkourBlock[] = [
+  { x: -6.1, z: 4.5, hx: 0.72, hz: 0.72, height: 1.55, color: 0x22c55e },
+  { x: -3.7, z: 7.3, hx: 0.64, hz: 0.64, height: 2.45, color: 0x00b4d8 },
+  { x: -1.4, z: 4.5, hx: 0.58, hz: 0.58, height: 3.35, color: 0x3b82f6 },
+  { x: 0.9, z: 7.3, hx: 0.56, hz: 0.56, height: 4.25, color: 0xffb703 },
+  { x: 3.1, z: 4.5, hx: 0.54, hz: 0.54, height: 5.15, color: 0x8b5cf6 },
+  { x: 5.2, z: 7.2, hx: 0.54, hz: 0.54, height: 6.0, color: 0xec4899 },
+  { x: 6.9, z: 4.6, hx: 0.52, hz: 0.52, height: 6.85, color: 0xf97316 },
+  { x: 8.8, z: 6.2, hx: 0.95, hz: 0.95, height: 7.55, color: 0xfacc15, isGoal: true },
+];
 
 export const LOBBY_STATIONS: Record<
   LobbyStationId,
   { x: number; z: number; interactRadius: number; boxHalfX: number; boxHalfZ: number; boxHeight: number }
 > = {
   settings: {
-    x: -3.7,
-    z: -3.3,
-    interactRadius: 2.55,
+    x: -6.6,
+    z: -5.8,
+    interactRadius: 2.75,
     boxHalfX: 1.05,
     boxHalfZ: 0.65,
     boxHeight: 1.65,
   },
   wardrobe: {
-    x: 3.7,
-    z: -3.3,
-    interactRadius: 2.55,
+    x: 6.6,
+    z: -5.8,
+    interactRadius: 2.75,
     boxHalfX: 1.05,
     boxHalfZ: 0.62,
     boxHeight: 2.1,
   },
 };
 
-const LOBBY_SPAWN_POINTS: ReadonlyArray<{ x: number; y: number; z: number }> = [
-  { x: -1.8, y: 1.15, z: 1.4 },
-  { x: 1.8, y: 1.15, z: 1.4 },
-  { x: -1.8, y: 1.15, z: -0.4 },
-  { x: 1.8, y: 1.15, z: -0.4 },
-  { x: -3.8, y: 1.15, z: 1.6 },
-  { x: 3.8, y: 1.15, z: 1.6 },
-  { x: 0.0, y: 1.15, z: 2.8 },
-  { x: 0.0, y: 1.15, z: -0.8 },
-  { x: -4.8, y: 1.15, z: 0.0 },
-  { x: 4.8, y: 1.15, z: 0.0 },
-  { x: -3.2, y: 1.15, z: 3.2 },
-  { x: 3.2, y: 1.15, z: 3.2 },
-  { x: -5.2, y: 1.15, z: 2.8 },
-  { x: 5.2, y: 1.15, z: 2.8 },
-  { x: -1.4, y: 1.15, z: 3.6 },
-  { x: 1.4, y: 1.15, z: 3.6 },
+// All 16 player spawn points cleanly grouped along the TOP of the Lobby deck (between Settings PC & Wardrobe)
+export const LOBBY_SPAWN_POINTS: ReadonlyArray<{ x: number; y: number; z: number }> = [
+  { x: -1.4, y: 1.15, z: -6.9 },
+  { x: 1.4, y: 1.15, z: -6.9 },
+  { x: -3.2, y: 1.15, z: -6.5 },
+  { x: 3.2, y: 1.15, z: -6.5 },
+  { x: 0.0, y: 1.15, z: -5.6 },
+  { x: -2.2, y: 1.15, z: -5.4 },
+  { x: 2.2, y: 1.15, z: -5.4 },
+  { x: -4.2, y: 1.15, z: -4.8 },
+  { x: 4.2, y: 1.15, z: -4.8 },
+  { x: -1.2, y: 1.15, z: -4.3 },
+  { x: 1.2, y: 1.15, z: -4.3 },
+  { x: -3.2, y: 1.15, z: -3.9 },
+  { x: 3.2, y: 1.15, z: -3.9 },
+  { x: 0.0, y: 1.15, z: -7.3 },
+  { x: -4.6, y: 1.15, z: -7.1 },
+  { x: 4.6, y: 1.15, z: -7.1 },
 ];
 
 /**
@@ -69,6 +107,18 @@ export class LobbyEnvironment3D {
   private readonly monitorScreenMat: THREE.MeshStandardMaterial;
   private readonly settingsSignSprite: THREE.Sprite;
   private readonly wardrobeSignSprite: THREE.Sprite;
+  private readonly soccerBallMesh: THREE.Mesh;
+  private readonly bouncePadCapMesh: THREE.Mesh;
+  private readonly bouncePadRingMat: THREE.MeshBasicMaterial;
+  private readonly goalFlashRingMesh: THREE.Mesh;
+  private readonly goalFlashRingMat: THREE.MeshBasicMaterial;
+  private readonly goalScoreSprite: THREE.Sprite;
+  private readonly parkourTrophyMesh: THREE.Object3D | null = null;
+  private readonly goalScoreCanvas: HTMLCanvasElement | null = null;
+  private readonly goalScoreTexture: THREE.CanvasTexture | null = null;
+  private lastGoalScores: [number, number] = [0, 0];
+  private goalFlashTimer = 0;
+  private bouncePadPulse = 0;
   private readonly signHandles: Array<{
     canvas: HTMLCanvasElement;
     texture: THREE.CanvasTexture;
@@ -76,6 +126,7 @@ export class LobbyEnvironment3D {
     getLabel: () => string;
   }> = [];
   private readonly unsubLanguage: () => void;
+  private disposed = false;
   private readonly clickableGroups: Array<{ station: LobbyStationId; group: THREE.Object3D }> = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly raycaster = new THREE.Raycaster();
@@ -83,20 +134,20 @@ export class LobbyEnvironment3D {
   constructor(private readonly scene: THREE.Scene) {
     // Bright cheerful toy-arcade sky
     scene.background = new THREE.Color(0x52c7f7);
-    scene.fog = new THREE.Fog(0x7be0ff, 26, 62);
+    scene.fog = new THREE.Fog(0x7be0ff, 34, 78);
 
     // Lighting
     const hemi = new THREE.HemisphereLight(0xffffff, 0x89d6ff, 1.05);
     const sun = new THREE.DirectionalLight(0xfff9eb, 1.2);
-    sun.position.set(11, 18, 12);
+    sun.position.set(14, 22, 15);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 42;
-    sun.shadow.camera.left = -11;
-    sun.shadow.camera.right = 11;
-    sun.shadow.camera.top = 11;
-    sun.shadow.camera.bottom = -11;
+    sun.shadow.camera.far = 52;
+    sun.shadow.camera.left = -15;
+    sun.shadow.camera.right = 15;
+    sun.shadow.camera.top = 15;
+    sun.shadow.camera.bottom = -15;
     this.root.add(hemi, sun);
 
     // Main chunky lobby deck platform
@@ -117,30 +168,30 @@ export class LobbyEnvironment3D {
     this.track(rimGeo, rimMat);
 
     // Subtle checkered arcade floor tiles
-    const tileGeo = new THREE.PlaneGeometry(1.7, 1.7);
+    const tileGeo = new THREE.PlaneGeometry(1.75, 1.75);
     tileGeo.rotateX(-Math.PI / 2);
     const tileMat = new THREE.MeshStandardMaterial({ color: 0xe3ecff, roughness: 0.65 });
     this.track(tileGeo, tileMat);
-    for (let gx = -3; gx <= 3; gx++) {
-      for (let gz = -2; gz <= 2; gz++) {
+    for (let gx = -5; gx <= 5; gx++) {
+      for (let gz = -4; gz <= 4; gz++) {
         if ((gx + gz) % 2 !== 0) continue;
         const t = new THREE.Mesh(tileGeo, tileMat);
-        t.position.set(gx * 1.85, 0.012, gz * 1.9);
+        t.position.set(gx * 1.9, 0.011, gz * 1.95);
         t.receiveShadow = true;
         this.root.add(t);
       }
     }
 
-    // Center party rug mat
-    const rugGeo = new THREE.CylinderGeometry(2.35, 2.35, 0.03, 36);
+    // Welcome party rug in the TOP spawn lounge (between Settings PC & Wardrobe)
+    const rugGeo = new THREE.CylinderGeometry(2.45, 2.45, 0.03, 40);
     const rugMat = new THREE.MeshStandardMaterial({ color: 0xffe66d, roughness: 0.75 });
     const rug = new THREE.Mesh(rugGeo, rugMat);
-    rug.position.set(0, 0.015, 0.7);
+    rug.position.set(0, 0.015, -5.7);
     rug.receiveShadow = true;
-    const rugInnerGeo = new THREE.CylinderGeometry(1.85, 1.85, 0.035, 36);
+    const rugInnerGeo = new THREE.CylinderGeometry(1.9, 1.9, 0.035, 40);
     const rugInnerMat = new THREE.MeshStandardMaterial({ color: 0xff6b6b, roughness: 0.75 });
     const rugInner = new THREE.Mesh(rugInnerGeo, rugInnerMat);
-    rugInner.position.set(0, 0.017, 0.7);
+    rugInner.position.set(0, 0.017, -5.7);
     this.root.add(rug, rugInner);
     this.track(rugGeo, rugMat, rugInnerGeo, rugInnerMat);
 
@@ -265,24 +316,13 @@ export class LobbyEnvironment3D {
     closetTop.position.y = 2.18;
     closetTop.castShadow = true;
 
-    // Two wardrobe doors + mirror + golden handles
+    // Two wardrobe doors + handles
     const doorGeo = new THREE.BoxGeometry(0.84, 1.72, 0.08);
     const doorMat = new THREE.MeshStandardMaterial({ color: 0xfff3d6, roughness: 0.45 });
     const leftDoor = new THREE.Mesh(doorGeo, doorMat);
     leftDoor.position.set(-0.46, 1.06, 0.56);
     const rightDoor = new THREE.Mesh(doorGeo, doorMat);
     rightDoor.position.set(0.46, 1.06, 0.56);
-
-    const mirrorGeo = new THREE.PlaneGeometry(0.62, 1.18);
-    const mirrorMat = new THREE.MeshStandardMaterial({
-      color: 0xc2f5ff,
-      emissive: 0x7be0ff,
-      emissiveIntensity: 0.28,
-      roughness: 0.12,
-      metalness: 0.35,
-    });
-    const mirror = new THREE.Mesh(mirrorGeo, mirrorMat);
-    mirror.position.set(-0.46, 1.12, 0.61);
 
     const handleGeo = new THREE.SphereGeometry(0.08, 10, 8);
     const handleMat = new THREE.MeshStandardMaterial({ color: 0x1d233d, roughness: 0.3 });
@@ -303,10 +343,10 @@ export class LobbyEnvironment3D {
       wardrobeGroup.add(orb);
     }
 
-    wardrobeGroup.add(closet, closetTop, leftDoor, rightDoor, mirror, hLeft, hRight);
+    wardrobeGroup.add(closet, closetTop, leftDoor, rightDoor, hLeft, hRight);
     this.root.add(wardrobeGroup);
     this.clickableGroups.push({ station: 'wardrobe', group: wardrobeGroup });
-    this.track(closetGeo, closetMat, closetTopGeo, closetTopMat, doorGeo, doorMat, mirrorGeo, mirrorMat, handleGeo, handleMat);
+    this.track(closetGeo, closetMat, closetTopGeo, closetTopMat, doorGeo, doorMat, handleGeo, handleMat);
 
     // Wardrobe proximity floor ring + floating 3D label
     const wRingGeo = new THREE.RingGeometry(1.85, 2.22, 40);
@@ -326,7 +366,298 @@ export class LobbyEnvironment3D {
     this.wardrobeSignSprite.position.set(wPos.x, 3.05, wPos.z);
     this.root.add(this.wardrobeSignSprite);
 
+    // ===== INTERACTIVE LOBBY TOYS: Enclosed Soccer Pitch + 2 Goals + Soccer Ball + Bottom Parkour & Bounce Pad =====
+    // Crisp green soccer turf strictly inside the enclosed pitch lane
+    const pitchDepth = LOBBY_PITCH_MAX_Z - LOBBY_PITCH_MIN_Z;
+    const pitchWidth = LOBBY_HALF_X * 2 - 0.52;
+    const turfGeo = new THREE.PlaneGeometry(pitchWidth, pitchDepth);
+    turfGeo.rotateX(-Math.PI / 2);
+    const turfMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.8 });
+    const turf = new THREE.Mesh(turfGeo, turfMat);
+    turf.position.set(0, 0.014, LOBBY_GOAL_Z);
+    turf.receiveShadow = true;
+    this.root.add(turf);
+    this.track(turfGeo, turfMat);
+
+    // Center pitch circle & halfway line
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const centerLineGeo = new THREE.PlaneGeometry(0.14, pitchDepth - 0.2);
+    centerLineGeo.rotateX(-Math.PI / 2);
+    const centerLine = new THREE.Mesh(centerLineGeo, lineMat);
+    centerLine.position.set(0, 0.018, LOBBY_GOAL_Z);
+    const centerRingGeo = new THREE.RingGeometry(1.38, 1.54, 36);
+    centerRingGeo.rotateX(-Math.PI / 2);
+    const centerRing = new THREE.Mesh(centerRingGeo, lineMat);
+    centerRing.position.set(0, 0.019, LOBBY_GOAL_Z);
+    this.root.add(centerLine, centerRing);
+    this.track(lineMat, centerLineGeo, centerRingGeo);
+
+    // Two dividing pitch barrier walls (separating pitch from Settings/Wardrobe/Spawn on top & Parkour on bottom!)
+    const dividerGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.16,
+    });
+    const dividerCapMat = new THREE.MeshStandardMaterial({ color: 0xffb703, roughness: 0.35 });
+    const dividerBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+    this.track(dividerGlassMat, dividerCapMat, dividerBaseMat);
+    for (const wallZ of [LOBBY_PITCH_MIN_Z, LOBBY_PITCH_MAX_Z]) {
+      const glassGeo = new THREE.BoxGeometry(pitchWidth, LOBBY_PITCH_WALL_HEIGHT - 0.16, LOBBY_PITCH_WALL_HALF_Z * 2);
+      const glassMesh = new THREE.Mesh(glassGeo, dividerGlassMat);
+      glassMesh.position.set(0, (LOBBY_PITCH_WALL_HEIGHT - 0.16) * 0.5 + 0.08, wallZ);
+      const capGeo = new THREE.BoxGeometry(pitchWidth + 0.06, 0.13, LOBBY_PITCH_WALL_HALF_Z * 2 + 0.08);
+      const capMesh = new THREE.Mesh(capGeo, dividerCapMat);
+      capMesh.position.set(0, LOBBY_PITCH_WALL_HEIGHT, wallZ);
+      const baseGeo = new THREE.BoxGeometry(pitchWidth + 0.04, 0.12, LOBBY_PITCH_WALL_HALF_Z * 2 + 0.06);
+      const baseMesh = new THREE.Mesh(baseGeo, dividerBaseMat);
+      baseMesh.position.set(0, 0.06, wallZ);
+      this.root.add(glassMesh, capMesh, baseMesh);
+      this.track(glassGeo, capGeo, baseGeo);
+    }
+
+    // Goal celebration flash ring
+    const flashRingGeo = new THREE.RingGeometry(0.6, 2.2, 36);
+    flashRingGeo.rotateX(-Math.PI / 2);
+    this.goalFlashRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffd43b,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.goalFlashRingMesh = new THREE.Mesh(flashRingGeo, this.goalFlashRingMat);
+    this.goalFlashRingMesh.position.set(0, 0.03, LOBBY_GOAL_Z);
+    this.goalFlashRingMesh.visible = false;
+    this.root.add(this.goalFlashRingMesh);
+    this.track(flashRingGeo, this.goalFlashRingMat);
+
+    // Left (Blue) & Right (Coral) Mini-Goals
+    const buildGoal = (side: -1 | 1, accentHex: number) => {
+      const g = new THREE.Group();
+      const frontX = side * (LOBBY_HALF_X - 0.85);
+      const backX = side * (LOBBY_HALF_X - 0.14);
+      const postMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.35 });
+      const netMat = new THREE.MeshBasicMaterial({
+        color: accentHex,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const postGeo = new THREE.CylinderGeometry(0.085, 0.085, LOBBY_GOAL_HEIGHT, 10);
+      const barGeo = new THREE.CylinderGeometry(0.085, 0.085, LOBBY_GOAL_HALF_Z * 2 + 0.16, 10);
+      barGeo.rotateX(Math.PI / 2);
+      const depthLen = Math.abs(backX - frontX);
+      const sideBarGeo = new THREE.CylinderGeometry(0.065, 0.065, depthLen, 8);
+      sideBarGeo.rotateZ(Math.PI / 2);
+
+      const postA = new THREE.Mesh(postGeo, postMat);
+      postA.position.set(frontX, LOBBY_GOAL_HEIGHT * 0.5, LOBBY_GOAL_Z - LOBBY_GOAL_HALF_Z);
+      postA.castShadow = true;
+      const postB = new THREE.Mesh(postGeo, postMat);
+      postB.position.set(frontX, LOBBY_GOAL_HEIGHT * 0.5, LOBBY_GOAL_Z + LOBBY_GOAL_HALF_Z);
+      postB.castShadow = true;
+      const crossbar = new THREE.Mesh(barGeo, postMat);
+      crossbar.position.set(frontX, LOBBY_GOAL_HEIGHT, LOBBY_GOAL_Z);
+      crossbar.castShadow = true;
+
+      const midX = (frontX + backX) * 0.5;
+      const topSideA = new THREE.Mesh(sideBarGeo, postMat);
+      topSideA.position.set(midX, LOBBY_GOAL_HEIGHT, LOBBY_GOAL_Z - LOBBY_GOAL_HALF_Z);
+      const topSideB = new THREE.Mesh(sideBarGeo, postMat);
+      topSideB.position.set(midX, LOBBY_GOAL_HEIGHT, LOBBY_GOAL_Z + LOBBY_GOAL_HALF_Z);
+
+      const backNetGeo = new THREE.PlaneGeometry(LOBBY_GOAL_HALF_Z * 2, LOBBY_GOAL_HEIGHT);
+      backNetGeo.rotateY(Math.PI / 2);
+      const backNet = new THREE.Mesh(backNetGeo, netMat);
+      backNet.position.set(backX, LOBBY_GOAL_HEIGHT * 0.5, LOBBY_GOAL_Z);
+
+      const topNetGeo = new THREE.PlaneGeometry(depthLen, LOBBY_GOAL_HALF_Z * 2);
+      topNetGeo.rotateX(-Math.PI / 2);
+      const topNet = new THREE.Mesh(topNetGeo, netMat);
+      topNet.position.set(midX, LOBBY_GOAL_HEIGHT - 0.02, LOBBY_GOAL_Z);
+
+      const floorCreaseGeo = new THREE.PlaneGeometry(depthLen + 0.35, LOBBY_GOAL_HALF_Z * 2);
+      floorCreaseGeo.rotateX(-Math.PI / 2);
+      const floorCrease = new THREE.Mesh(floorCreaseGeo, netMat);
+      floorCrease.position.set(midX - side * 0.12, 0.015, LOBBY_GOAL_Z);
+
+      g.add(postA, postB, crossbar, topSideA, topSideB, backNet, topNet, floorCrease);
+      this.root.add(g);
+      this.track(postMat, netMat, postGeo, barGeo, sideBarGeo, backNetGeo, topNetGeo, floorCreaseGeo);
+    };
+    buildGoal(-1, 0x00b4d8);
+    buildGoal(1, 0xff4757);
+
+    // Floating 3D Scoreboard above the center back of the lobby deck
+    let scoreMat: THREE.SpriteMaterial;
+    if (typeof document !== 'undefined') {
+      this.goalScoreCanvas = document.createElement('canvas');
+      this.goalScoreCanvas.width = 320;
+      this.goalScoreCanvas.height = 96;
+      this.drawGoalScoreCanvas(0, 0);
+      this.goalScoreTexture = new THREE.CanvasTexture(this.goalScoreCanvas);
+      this.goalScoreTexture.colorSpace = THREE.SRGBColorSpace;
+      this.track(this.goalScoreTexture);
+      scoreMat = new THREE.SpriteMaterial({
+        map: this.goalScoreTexture,
+        transparent: true,
+        depthTest: false,
+        toneMapped: false,
+        fog: false,
+      });
+    } else {
+      scoreMat = new THREE.SpriteMaterial({ color: 0xffffff, transparent: true });
+    }
+    this.track(scoreMat);
+    this.goalScoreSprite = new THREE.Sprite(scoreMat);
+    this.goalScoreSprite.scale.set(2.75, 0.84, 1);
+    this.goalScoreSprite.position.set(0, 2.55, LOBBY_PITCH_MIN_Z - 0.12);
+    this.root.add(this.goalScoreSprite);
+
+    // 3D Soccer Ball mesh with crisp black-and-white patterned texture
+    const ballGeo = new THREE.SphereGeometry(LOBBY_BALL_RADIUS, 20, 16);
+    let ballMat: THREE.MeshStandardMaterial;
+    if (typeof document !== 'undefined') {
+      const bCanvas = document.createElement('canvas');
+      bCanvas.width = 256;
+      bCanvas.height = 128;
+      const bCtx = bCanvas.getContext('2d');
+      if (bCtx) {
+        bCtx.fillStyle = '#FFFFFF';
+        bCtx.fillRect(0, 0, 256, 128);
+        bCtx.fillStyle = '#171A2B';
+        const spots: Array<[number, number, number]> = [
+          [32, 32, 16], [96, 32, 16], [160, 32, 16], [224, 32, 16],
+          [0, 64, 15], [64, 64, 17], [128, 64, 17], [192, 64, 17], [256, 64, 15],
+          [32, 96, 16], [96, 96, 16], [160, 96, 16], [224, 96, 16],
+        ];
+        for (const [cx, cy, r] of spots) {
+          bCtx.beginPath();
+          for (let i = 0; i < 5; i++) {
+            const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+            const px = cx + Math.cos(a) * r;
+            const py = cy + Math.sin(a) * r;
+            if (i === 0) bCtx.moveTo(px, py);
+            else bCtx.lineTo(px, py);
+          }
+          bCtx.closePath();
+          bCtx.fill();
+        }
+      }
+      const ballTex = new THREE.CanvasTexture(bCanvas);
+      ballTex.colorSpace = THREE.SRGBColorSpace;
+      this.track(ballTex);
+      ballMat = new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.35, metalness: 0.05 });
+    } else {
+      ballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
+    }
+    this.soccerBallMesh = new THREE.Mesh(ballGeo, ballMat);
+    this.soccerBallMesh.position.set(LOBBY_BALL_SPAWN.x, LOBBY_BALL_SPAWN.y, LOBBY_BALL_SPAWN.z);
+    this.soccerBallMesh.castShadow = true;
+    this.root.add(this.soccerBallMesh);
+    this.track(ballGeo, ballMat);
+
+    // Corner Bounce Pad (front-left corner)
+    const padGroup = new THREE.Group();
+    padGroup.position.set(LOBBY_BOUNCE_PAD.x, 0, LOBBY_BOUNCE_PAD.z);
+    const padBaseGeo = new THREE.CylinderGeometry(LOBBY_BOUNCE_PAD.radius, LOBBY_BOUNCE_PAD.radius * 1.08, 0.14, 24);
+    const padBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+    const padBase = new THREE.Mesh(padBaseGeo, padBaseMat);
+    padBase.position.y = 0.07;
+
+    const padCapGeo = new THREE.CylinderGeometry(LOBBY_BOUNCE_PAD.radius * 0.82, LOBBY_BOUNCE_PAD.radius * 0.86, 0.1, 24);
+    const padCapMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x16a34a,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+    });
+    this.bouncePadCapMesh = new THREE.Mesh(padCapGeo, padCapMat);
+    this.bouncePadCapMesh.position.y = 0.16;
+
+    const padRingGeo = new THREE.RingGeometry(LOBBY_BOUNCE_PAD.radius * 0.94, LOBBY_BOUNCE_PAD.radius * 1.18, 28);
+    padRingGeo.rotateX(-Math.PI / 2);
+    this.bouncePadRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const padRing = new THREE.Mesh(padRingGeo, this.bouncePadRingMat);
+    padRing.position.y = 0.02;
+
+    padGroup.add(padBase, this.bouncePadCapMesh, padRing);
+    this.root.add(padGroup);
+    this.track(padBaseGeo, padBaseMat, padCapGeo, padCapMat, padRingGeo, this.bouncePadRingMat);
+
+    // Bottom-zone elevated Parkour blocks leading from the Bounce Pad to the Golden Summit!
+    const pillarBodyMat = new THREE.MeshStandardMaterial({ color: 0x1f2544, roughness: 0.6 });
+    this.track(pillarBodyMat);
+    for (const blk of LOBBY_PARKOUR_BLOCKS) {
+      const bodyH = Math.max(0.2, blk.height - 0.16);
+      const bodyGeo = new THREE.BoxGeometry(blk.hx * 2, bodyH, blk.hz * 2);
+      const bodyMesh = new THREE.Mesh(bodyGeo, pillarBodyMat);
+      bodyMesh.position.set(blk.x, bodyH * 0.5, blk.z);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+
+      const capGeo = new THREE.BoxGeometry(blk.hx * 2 + 0.08, 0.18, blk.hz * 2 + 0.08);
+      const capMat = new THREE.MeshStandardMaterial({ color: blk.color, roughness: 0.38 });
+      const capMesh = new THREE.Mesh(capGeo, capMat);
+      capMesh.position.set(blk.x, blk.height - 0.09, blk.z);
+      capMesh.castShadow = true;
+      capMesh.receiveShadow = true;
+
+      this.root.add(bodyMesh, capMesh);
+      this.track(bodyGeo, capGeo, capMat);
+
+      if (blk.isGoal) {
+        const trophyGroup = new THREE.Group();
+        trophyGroup.position.set(blk.x, blk.height + 0.72, blk.z);
+        const crownModel = buildHatMesh3D('crown', 1.25);
+        if (crownModel) {
+          trophyGroup.add(crownModel);
+        }
+        const ringMat = new THREE.MeshStandardMaterial({
+          color: 0xffd43b,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.55,
+          roughness: 0.2,
+          metalness: 0.5,
+        });
+        const ringGeo = new THREE.TorusGeometry(0.62, 0.055, 8, 24);
+        ringGeo.rotateX(Math.PI / 2);
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.y = -0.05;
+        trophyGroup.add(ring);
+        this.root.add(trophyGroup);
+        this.parkourTrophyMesh = trophyGroup;
+        this.track(ringMat, ringGeo);
+        trophyGroup.traverse((child) => {
+          const m = child as THREE.Mesh;
+          if (m.geometry && m.geometry !== ringGeo) this.track(m.geometry);
+          if (m.material && m.material !== ringMat) {
+            if (Array.isArray(m.material)) m.material.forEach((mm) => this.track(mm));
+            else this.track(m.material);
+          }
+        });
+      }
+    }
+
     this.unsubLanguage = onLanguageChange(() => this.refreshStationSigns());
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!this.disposed) this.refreshStationSigns();
+      });
+    }
 
     scene.add(this.root);
   }
@@ -364,7 +695,7 @@ export class LobbyEnvironment3D {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     while (fontSize > 22) {
-      ctx.font = `900 ${fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+      ctx.font = `${fontSize}px 'Titan One', 'Fredoka', 'Arial Rounded MT Bold', system-ui, sans-serif`;
       if (ctx.measureText(label).width <= maxTextWidth) break;
       fontSize -= 2;
     }
@@ -381,15 +712,22 @@ export class LobbyEnvironment3D {
       canvas.height = 96;
       this.drawStationSignCanvas(canvas, getLabel(), accentHexCss);
       const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
       this.track(tex);
       this.signHandles.push({ canvas, texture: tex, accentHexCss, getLabel });
-      mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: false,
+        toneMapped: false,
+        fog: false,
+      });
     } else {
       mat = new THREE.SpriteMaterial({ color: 0xffffff, transparent: true });
     }
     this.track(mat);
     const sp = new THREE.Sprite(mat);
-    sp.scale.set(3.25, 0.74, 1);
+    sp.scale.set(3.85, 0.88, 1);
     return sp;
   }
 
@@ -398,6 +736,73 @@ export class LobbyEnvironment3D {
       this.drawStationSignCanvas(handle.canvas, handle.getLabel(), handle.accentHexCss);
       handle.texture.needsUpdate = true;
     }
+  }
+
+  private drawGoalScoreCanvas(blueScore: number, redScore: number): void {
+    const canvas = this.goalScoreCanvas;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = '#171A2B';
+    roundRectPath(ctx, 10, 10, w - 20, h - 20, 24);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    roundRectPath(ctx, 16, 14, w - 32, h - 32, 20);
+    ctx.fill();
+
+    // Left blue badge
+    ctx.fillStyle = '#00B4D8';
+    roundRectPath(ctx, 26, 22, 92, h - 48, 14);
+    ctx.fill();
+
+    // Right coral badge
+    ctx.fillStyle = '#FF4757';
+    roundRectPath(ctx, w - 118, 22, 92, h - 48, 14);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = "36px 'Titan One', 'Fredoka', 'Arial Rounded MT Bold', system-ui, sans-serif";
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(String(blueScore), 72, h / 2 - 1);
+    ctx.fillText(String(redScore), w - 72, h / 2 - 1);
+
+    ctx.fillStyle = '#171A2B';
+    ctx.fillText(':', w / 2, h / 2 - 3);
+  }
+
+  public setSoccerBallTransform(
+    x: number,
+    y: number,
+    z: number,
+    qx: number,
+    qy: number,
+    qz: number,
+    qw: number
+  ): void {
+    this.soccerBallMesh.position.set(x, y, z);
+    this.soccerBallMesh.quaternion.set(qx, qy, qz, qw);
+  }
+
+  public setGoalScores(blueScore: number, redScore: number): void {
+    if (this.lastGoalScores[0] === blueScore && this.lastGoalScores[1] === redScore) return;
+    const scoredBlue = blueScore > this.lastGoalScores[0];
+    this.lastGoalScores = [blueScore, redScore];
+    this.drawGoalScoreCanvas(blueScore, redScore);
+    if (this.goalScoreTexture) {
+      this.goalScoreTexture.needsUpdate = true;
+    }
+    this.goalFlashTimer = 1.05;
+    this.goalFlashRingMat.color.setHex(scoredBlue ? 0x00b4d8 : 0xff4757);
+  }
+
+  public triggerBouncePadPulse(): void {
+    this.bouncePadPulse = 1.0;
   }
 
   public updateVisuals(nearSettings: boolean, nearWardrobe: boolean, elapsed: number): void {
@@ -412,6 +817,33 @@ export class LobbyEnvironment3D {
 
     this.settingsSignSprite.position.y = 2.65 + Math.sin(elapsed * 2.6) * 0.08;
     this.wardrobeSignSprite.position.y = 3.05 + Math.sin(elapsed * 2.6 + 1.4) * 0.08;
+    this.goalScoreSprite.position.y = 2.55 + Math.sin(elapsed * 2.2 + 0.7) * 0.05;
+    if (this.parkourTrophyMesh) {
+      this.parkourTrophyMesh.rotation.y = elapsed * 2.2;
+      const summit = LOBBY_PARKOUR_BLOCKS[LOBBY_PARKOUR_BLOCKS.length - 1];
+      this.parkourTrophyMesh.position.y = summit.height + 0.72 + Math.sin(elapsed * 3.1) * 0.14;
+    }
+
+    if (this.bouncePadPulse > 0) {
+      this.bouncePadPulse = Math.max(0, this.bouncePadPulse - 0.05);
+    }
+    this.bouncePadCapMesh.position.y = 0.16 + this.bouncePadPulse * 0.24;
+    this.bouncePadCapMesh.scale.set(
+      1 + this.bouncePadPulse * 0.12,
+      1,
+      1 + this.bouncePadPulse * 0.12
+    );
+    this.bouncePadRingMat.opacity = 0.45 + pulse * 0.32 + this.bouncePadPulse * 0.22;
+
+    if (this.goalFlashTimer > 0) {
+      this.goalFlashTimer = Math.max(0, this.goalFlashTimer - 0.018);
+      this.goalFlashRingMesh.visible = true;
+      const prog = 1 - this.goalFlashTimer / 1.05;
+      this.goalFlashRingMesh.scale.setScalar(0.8 + prog * 2.4);
+      this.goalFlashRingMat.opacity = Math.max(0, (1 - prog) * 0.85);
+    } else {
+      this.goalFlashRingMesh.visible = false;
+    }
   }
 
   /**
@@ -453,26 +885,44 @@ export class LobbyEnvironment3D {
       nz = 1;
     }
 
-    // Station desk/wardrobe AABB push-out
-    for (const st of Object.values(LOBBY_STATIONS)) {
-      if (y < st.boxHeight + rad) {
-        const dx = x - st.x;
-        const dz = z - st.z;
-        const penX = st.boxHalfX + rad - Math.abs(dx);
-        const penZ = st.boxHalfZ + rad - Math.abs(dz);
-        if (penX > 0 && penZ > 0) {
-          hit = true;
-          if (penX < penZ) {
-            const sgn = dx >= 0 ? 1 : -1;
-            x = st.x + sgn * (st.boxHalfX + rad);
-            nx = sgn;
-          } else {
-            const sgn = dz >= 0 ? 1 : -1;
-            z = st.z + sgn * (st.boxHalfZ + rad);
-            nz = sgn;
-          }
+    // Helper for solid box push-out (supports standing cleanly on top of parkour blocks & pitch barriers!)
+    const resolveBox = (cx: number, cz: number, hx: number, hz: number, topY: number) => {
+      if (y >= topY + rad) return;
+      const dx = x - cx;
+      const dz = z - cz;
+      const penX = hx + rad - Math.abs(dx);
+      const penZ = hz + rad - Math.abs(dz);
+      const penTop = topY + rad - y;
+      if (penX > 0 && penZ > 0 && penTop > 0) {
+        hit = true;
+        if (penTop <= penX && penTop <= penZ && y >= topY - 0.35) {
+          y = topY + rad;
+          ny = 1;
+        } else if (penX < penZ) {
+          const sgn = dx >= 0 ? 1 : -1;
+          x = cx + sgn * (hx + rad);
+          nx = sgn;
+        } else {
+          const sgn = dz >= 0 ? 1 : -1;
+          z = cz + sgn * (hz + rad);
+          nz = sgn;
         }
       }
+    };
+
+    // Station desk/wardrobe AABB push-out
+    for (const st of Object.values(LOBBY_STATIONS)) {
+      resolveBox(st.x, st.z, st.boxHalfX, st.boxHalfZ, st.boxHeight);
+    }
+
+    // Two pitch divider walls
+    const pitchHalfW = LOBBY_HALF_X - 0.24;
+    resolveBox(0, LOBBY_PITCH_MIN_Z, pitchHalfW, LOBBY_PITCH_WALL_HALF_Z, LOBBY_PITCH_WALL_HEIGHT);
+    resolveBox(0, LOBBY_PITCH_MAX_Z, pitchHalfW, LOBBY_PITCH_WALL_HALF_Z, LOBBY_PITCH_WALL_HEIGHT);
+
+    // Parkour elevated blocks
+    for (const blk of LOBBY_PARKOUR_BLOCKS) {
+      resolveBox(blk.x, blk.z, blk.hx, blk.hz, blk.height);
     }
 
     return { x, y, z, hit, nx, ny, nz };
@@ -493,6 +943,7 @@ export class LobbyEnvironment3D {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.unsubLanguage();
     this.signHandles.length = 0;
     this.scene.remove(this.root);
@@ -526,6 +977,15 @@ export class LobbyWorld {
   private readonly world: RAPIER.World;
   private readonly players: Map<PlayerId, PlayerController> = new Map();
   private readonly botWander: Map<PlayerId, { angle: number; timer: number }> = new Map();
+  private ballBody!: RAPIER.RigidBody;
+  public goalScores: [number, number] = [0, 0];
+  private goalResetTimer = 0;
+  private lastBallKickerId: PlayerId | null = null;
+  private summitAwardCooldowns: Map<PlayerId, number> = new Map();
+  private ballKickCooldown = 0;
+  private bounceCooldowns: Map<PlayerId, number> = new Map();
+  private ballBounceCooldown = 0;
+  private bouncePulseFlag = 0;
   private accumulator = 0;
   private elapsed = 0;
   private disposed = false;
@@ -535,15 +995,17 @@ export class LobbyWorld {
     private readonly scene: THREE.Scene,
     private readonly camera: ArenaCamera,
     private readonly audio: AudioManager,
-    initialSlots: PlayerSlotConfig[]
+    initialSlots: PlayerSlotConfig[],
+    initialPlayerJumps = 2,
+    private readonly onSecretHatEarned?: (playerId: PlayerId, hatId: SecretCosmeticHatId) => void
   ) {
     this.world = new rapier.World({ x: 0, y: -22, z: 0 });
     this.env = new LobbyEnvironment3D(scene);
     this.buildPhysicsColliders();
-    this.syncSlots(initialSlots);
+    this.syncSlots(initialSlots, initialPlayerJumps);
 
     this.camera.resetEffects();
-    this.camera.setMode('gameplay', 6.4);
+    this.camera.setMode('gameplay', LOBBY_CAMERA_HALF_EXTENT);
   }
 
   private buildPhysicsColliders(): void {
@@ -575,13 +1037,68 @@ export class LobbyWorld {
         b
       );
     }
+
+    // Two Soccer Pitch Divider Walls (keep ball inside pitch; players can hop right over them!)
+    const pitchHalfW = LOBBY_HALF_X - 0.24;
+    for (const wallZ of [LOBBY_PITCH_MIN_Z, LOBBY_PITCH_MAX_Z]) {
+      const b = this.world.createRigidBody(
+        this.rapier.RigidBodyDesc.fixed().setTranslation(0, LOBBY_PITCH_WALL_HEIGHT * 0.5, wallZ)
+      );
+      this.world.createCollider(
+        this.rapier.ColliderDesc.cuboid(pitchHalfW, LOBBY_PITCH_WALL_HEIGHT * 0.5, LOBBY_PITCH_WALL_HALF_Z)
+          .setFriction(0)
+          .setRestitution(0.75),
+        b
+      );
+    }
+
+    // Elevated Parkour Blocks in the bottom zone
+    for (const blk of LOBBY_PARKOUR_BLOCKS) {
+      const b = this.world.createRigidBody(
+        this.rapier.RigidBodyDesc.fixed().setTranslation(blk.x, blk.height * 0.5, blk.z)
+      );
+      this.world.createCollider(
+        this.rapier.ColliderDesc.cuboid(blk.hx, blk.height * 0.5, blk.hz).setFriction(0),
+        b
+      );
+    }
+
+    // Physical Lobby Soccer Ball
+    this.ballBody = this.world.createRigidBody(
+      this.rapier.RigidBodyDesc.dynamic()
+        .setTranslation(LOBBY_BALL_SPAWN.x, LOBBY_BALL_SPAWN.y, LOBBY_BALL_SPAWN.z)
+        .setLinearDamping(0.42)
+        .setAngularDamping(0.38)
+        .setCcdEnabled(true)
+    );
+    this.world.createCollider(
+      this.rapier.ColliderDesc.ball(LOBBY_BALL_RADIUS)
+        .setRestitution(0.76)
+        .setFriction(0.35)
+        .setDensity(0.55),
+      this.ballBody
+    );
+  }
+
+  public resetSoccerBall(): void {
+    this.ballBody.setTranslation(
+      { x: LOBBY_BALL_SPAWN.x, y: LOBBY_BALL_SPAWN.y + 0.55, z: LOBBY_BALL_SPAWN.z },
+      true
+    );
+    this.ballBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.ballBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+
+  public getPlayer(id: PlayerId): PlayerController | undefined {
+    return this.players.get(id);
   }
 
   /**
    * Synchronizes active player slots in-place without resetting existing players' positions!
    */
-  public syncSlots(activeSlots: PlayerSlotConfig[]): void {
+  public syncSlots(activeSlots: PlayerSlotConfig[], playerJumps = 2): void {
     if (this.disposed) return;
+    const baseAirJumps = Math.max(0, Math.round(playerJumps) - 1);
     const activeIds = new Set(activeSlots.map((s) => s.id));
 
     // Remove players whose slot was turned off or kicked
@@ -591,6 +1108,7 @@ export class LobbyWorld {
         pc.dispose(this.scene);
         this.players.delete(pid);
         this.botWander.delete(pid);
+        this.summitAwardCooldowns.delete(pid);
       }
     }
 
@@ -613,12 +1131,14 @@ export class LobbyWorld {
             this.scene,
             this.audio,
             slot.colorIndex,
-            slot.hatId
+            slot.hatId,
+            slot.eyeId
           );
           this.players.set(slot.id, fresh);
         } else {
           existing.setColor(slot.colorIndex ?? slot.id);
           existing.setCosmeticHat(slot.hatId);
+          existing.setEyeStyle(slot.eyeId);
         }
       } else {
         const sp = LOBBY_SPAWN_POINTS[slot.id % LOBBY_SPAWN_POINTS.length];
@@ -632,10 +1152,15 @@ export class LobbyWorld {
           this.scene,
           this.audio,
           slot.colorIndex,
-          slot.hatId
+          slot.hatId,
+          slot.eyeId
         );
         this.players.set(slot.id, fresh);
         this.botWander.set(slot.id, { angle: slot.id * 1.9 + 0.5, timer: 0.8 + slot.id * 0.4 });
+      }
+      const current = this.players.get(slot.id);
+      if (current) {
+        current.stats.maxAirJumps = baseAirJumps;
       }
     }
   }
@@ -761,7 +1286,7 @@ export class LobbyWorld {
         const pa = a.getPosition();
         const pb = b.getPosition();
         const dx = pb.x - pa.x;
-        const dz = pb.z - pa.z;
+        const dz = dzBetween(pb.z, pa.z);
         const dist = Math.hypot(dx, dz);
         const minDist = a.getColliderRadius() + b.getColliderRadius() + 0.04;
         if (dist < minDist && dist > 0.001 && Math.abs(pa.y - pb.y) < 0.9) {
@@ -774,7 +1299,157 @@ export class LobbyWorld {
       }
     }
 
+    // Corner Bounce Pad launches players & the soccer ball!
+    this.ballBounceCooldown = Math.max(0, this.ballBounceCooldown - dt);
+    this.bouncePulseFlag = Math.max(0, this.bouncePulseFlag - dt);
+    for (const p of allPlayers) {
+      const cd = Math.max(0, (this.bounceCooldowns.get(p.id) ?? 0) - dt);
+      this.bounceCooldowns.set(p.id, cd);
+      if (cd <= 0) {
+        const pos = p.getPosition();
+        const distPad = Math.hypot(pos.x - LOBBY_BOUNCE_PAD.x, pos.z - LOBBY_BOUNCE_PAD.z);
+        if (distPad < LOBBY_BOUNCE_PAD.radius && pos.y < 1.15) {
+          const vel = p.getVelocity();
+          // Launch cleanly up and slightly right/back toward the first narrow Parkour pillar!
+          p.setVelocity(vel.x * 0.45 + 3.4, 14.0, vel.z * 0.45 - 2.6);
+          p.mesh.triggerSquash(-0.3);
+          this.bounceCooldowns.set(p.id, 0.55);
+          this.bouncePulseFlag = 0.4;
+          this.env.triggerBouncePadPulse();
+          this.audio.playBounce();
+        }
+      }
+    }
+
+    // Parkour Summit check -> reaching the top golden pillar unlocks & equips Parkour Crown!
+    const summitBlock = LOBBY_PARKOUR_BLOCKS[LOBBY_PARKOUR_BLOCKS.length - 1];
+    if (summitBlock?.isGoal) {
+      for (const p of allPlayers) {
+        const scd = Math.max(0, (this.summitAwardCooldowns.get(p.id) ?? 0) - dt);
+        this.summitAwardCooldowns.set(p.id, scd);
+        if (scd > 0 || p.cosmeticHatId === 'parkour_crown') continue;
+        const pos = p.getPosition();
+        if (
+          p.isGrounded &&
+          pos.y >= summitBlock.height - 0.12 &&
+          Math.abs(pos.x - summitBlock.x) <= summitBlock.hx + 0.22 &&
+          Math.abs(pos.z - summitBlock.z) <= summitBlock.hz + 0.22
+        ) {
+          this.summitAwardCooldowns.set(p.id, 1.5);
+          p.setCosmeticHat('parkour_crown');
+          p.mesh.triggerSquash(-0.28);
+          this.audio.playVictory();
+          this.onSecretHatEarned?.(p.id, 'parkour_crown');
+        }
+      }
+    }
+
+    // Soccer ball kicks, bounce pad, & goal detection
+    this.ballKickCooldown = Math.max(0, this.ballKickCooldown - dt);
+    if (this.goalResetTimer > 0) {
+      this.goalResetTimer -= dt;
+      if (this.goalResetTimer <= 0) {
+        this.resetSoccerBall();
+      }
+    } else {
+      const bPos = this.ballBody.translation();
+      const bVel = this.ballBody.linvel();
+
+      // Player -> Soccer ball kick interaction
+      for (const p of allPlayers) {
+        const pPos = p.getPosition();
+        const dx = bPos.x - pPos.x;
+        const dy = bPos.y - (pPos.y - 0.1);
+        const dz = bPos.z - pPos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        const touchDist = p.getColliderRadius() + LOBBY_BALL_RADIUS + 0.14;
+        if (dist < touchDist && dist > 0.001) {
+          this.lastBallKickerId = p.id;
+          const pVel = p.getVelocity();
+          const pSpeed = Math.hypot(pVel.x, pVel.z);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const kickPower = Math.max(5.2, Math.min(13.5, 4.8 + pSpeed * 1.15));
+          this.ballBody.setLinvel(
+            {
+              x: nx * kickPower + pVel.x * 0.35,
+              y: Math.max(bVel.y, 2.2 + Math.min(3.5, pSpeed * 0.25)),
+              z: nz * kickPower + pVel.z * 0.35,
+            },
+            true
+          );
+          if (this.ballKickCooldown <= 0) {
+            this.ballKickCooldown = 0.16;
+            this.audio.playBump();
+          }
+        }
+      }
+
+      // Bounce pad -> Soccer ball launch
+      if (
+        this.ballBounceCooldown <= 0 &&
+        Math.hypot(bPos.x - LOBBY_BOUNCE_PAD.x, bPos.z - LOBBY_BOUNCE_PAD.z) < LOBBY_BOUNCE_PAD.radius &&
+        bPos.y < 1.1
+      ) {
+        this.ballBody.setLinvel({ x: bVel.x * 0.7 + 4.4, y: 12.2, z: bVel.z * 0.7 - 2.6 }, true);
+        this.ballBounceCooldown = 0.5;
+        this.bouncePulseFlag = 0.4;
+        this.env.triggerBouncePadPulse();
+        this.audio.playBounce();
+      }
+
+      // Goal detection (Left Blue goal -> Red scores, Right Coral goal -> Blue scores)
+      const inGoalZ = Math.abs(bPos.z - LOBBY_GOAL_Z) < LOBBY_GOAL_HALF_Z - 0.12;
+      const inGoalY = bPos.y < LOBBY_GOAL_HEIGHT + 0.1;
+      if (inGoalZ && inGoalY) {
+        let scored = false;
+        if (bPos.x < -(LOBBY_HALF_X - 0.82)) {
+          this.goalScores = [this.goalScores[0], this.goalScores[1] + 1];
+          scored = true;
+        } else if (bPos.x > LOBBY_HALF_X - 0.82) {
+          this.goalScores = [this.goalScores[0] + 1, this.goalScores[1]];
+          scored = true;
+        }
+        if (scored) {
+          this.env.setGoalScores(this.goalScores[0], this.goalScores[1]);
+          this.audio.playVictory();
+          this.goalResetTimer = 0.75;
+          // Unlock & equip the exclusive half-soccer-ball cap for the player who scored!
+          if (this.lastBallKickerId !== null) {
+            const scorer = this.players.get(this.lastBallKickerId);
+            if (scorer) {
+              scorer.setCosmeticHat('soccer_cap');
+              scorer.mesh.triggerSquash(-0.26);
+              this.onSecretHatEarned?.(scorer.id, 'soccer_cap');
+            }
+          }
+          this.lastBallKickerId = null;
+        }
+      }
+
+      // Keep soccer ball strictly inside the enclosed pitch (even on high lob kicks over the low barriers!)
+      const minBallZ = LOBBY_PITCH_MIN_Z + LOBBY_PITCH_WALL_HALF_Z + LOBBY_BALL_RADIUS + 0.04;
+      const maxBallZ = LOBBY_PITCH_MAX_Z - LOBBY_PITCH_WALL_HALF_Z - LOBBY_BALL_RADIUS - 0.04;
+      if (bPos.z < minBallZ) {
+        this.ballBody.setTranslation({ x: bPos.x, y: bPos.y, z: minBallZ }, true);
+        this.ballBody.setLinvel({ x: bVel.x, y: bVel.y, z: Math.abs(bVel.z) * 0.78 + 1.2 }, true);
+      } else if (bPos.z > maxBallZ) {
+        this.ballBody.setTranslation({ x: bPos.x, y: bPos.y, z: maxBallZ }, true);
+        this.ballBody.setLinvel({ x: bVel.x, y: bVel.y, z: -Math.abs(bVel.z) * 0.78 - 1.2 }, true);
+      }
+
+      // Safety clamp if ball ever escapes
+      if (bPos.y < -1.5 || Math.abs(bPos.x) > LOBBY_HALF_X + 1.5 || Math.abs(bPos.z) > LOBBY_HALF_Z + 1.5) {
+        this.resetSoccerBall();
+      }
+    }
+
     this.world.step();
+
+    // Sync soccer ball 3D visual
+    const bt = this.ballBody.translation();
+    const br = this.ballBody.rotation();
+    this.env.setSoccerBallTransform(bt.x, bt.y, bt.z, br.x, br.y, br.z, br.w);
   }
 
   private computeIdleBotInput(p: PlayerController, dt: number): PlayerInputFrame {
@@ -794,9 +1469,10 @@ export class LobbyWorld {
     const pos = p.getPosition();
     let dx = Math.cos(state.angle) * 0.55;
     let dz = Math.sin(state.angle) * 0.55;
-    if (Math.abs(pos.x) > LOBBY_HALF_X - 1.6) dx = -Math.sign(pos.x);
-    if (Math.abs(pos.z) > LOBBY_HALF_Z - 1.5) dz = -Math.sign(pos.z);
-    if (pos.z < -1.8) dz += 0.8;
+    if (Math.abs(pos.x) > LOBBY_HALF_X - 2.0) dx = -Math.sign(pos.x);
+    if (pos.z < -LOBBY_HALF_Z + 1.2) dz += 0.9;
+    if (pos.z > LOBBY_PITCH_MIN_Z - 1.2 && pos.z < LOBBY_PITCH_MIN_Z) dz -= 0.4;
+    if (pos.z > LOBBY_HALF_Z - 1.8) dz = -1;
     const len = Math.hypot(dx, dz);
     if (len > 0.05) {
       out.moveX = (dx / len) * 0.65;
@@ -821,9 +1497,26 @@ export class LobbyWorld {
         grounded: p.isGrounded,
         colorIndex: p.colorIndex,
         hatId: p.cosmeticHatId,
+        eyeId: p.eyeStyleId,
       };
     });
-    return { tick, players };
+    const bt = this.ballBody.translation();
+    const br = this.ballBody.rotation();
+    return {
+      tick,
+      players,
+      ball: {
+        x: Number(bt.x.toFixed(3)),
+        y: Number(bt.y.toFixed(3)),
+        z: Number(bt.z.toFixed(3)),
+        qx: Number(br.x.toFixed(3)),
+        qy: Number(br.y.toFixed(3)),
+        qz: Number(br.z.toFixed(3)),
+        qw: Number(br.w.toFixed(3)),
+      },
+      goals: [this.goalScores[0], this.goalScores[1]],
+      bouncePulse: this.bouncePulseFlag > 0.05 ? 1 : 0,
+    };
   }
 
   public dispose(): void {
@@ -837,6 +1530,10 @@ export class LobbyWorld {
     this.env.dispose();
     this.world.free();
   }
+}
+
+function dzBetween(b: number, a: number): number {
+  return b - a;
 }
 
 function roundRectPath(

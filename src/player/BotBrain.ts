@@ -36,25 +36,31 @@ export class BotBrain {
     }
 
     const pos = self.getPosition();
-    const aliveOthers = ctx.getAlivePlayers().filter((p) => p.id !== self.id);
+    const aliveOthers = ctx
+      .getAlivePlayers()
+      .filter((p) => p.id !== self.id && !ctx.areTeammates(self.id, p.id));
 
-    // Special case: Laser Commander turret pilot aims at nearest runner
+    // Special case: Laser Commander turret pilot aims with slight lead & fires early when locked on
     if (modeId === 'laser_commander' && self.role === 'pilot') {
       const target = this.findNearestPlayer(pos.x, pos.z, aliveOthers);
       if (target) {
         const tp = target.getPosition();
+        const tv = target.getVelocity();
         const beamX = (ctx.modeData.beamX as number) ?? 0;
         const beamZ = (ctx.modeData.beamZ as number) ?? 0;
-        const dx = tp.x - beamX;
-        const dz = tp.z - beamZ;
+        const beamState = (ctx.modeData.beamState as string) ?? 'aim';
+        const leadX = tp.x + tv.x * 0.28;
+        const leadZ = tp.z + tv.z * 0.28;
+        const dx = leadX - beamX;
+        const dz = leadZ - beamZ;
         const d = Math.hypot(dx, dz);
         if (d > 0.2) {
           out.moveX = dx / d;
           out.moveZ = dz / d;
         }
-        if (d < 2.2 && this.actionDelay <= 0) {
+        if (beamState === 'aim' && d < 1.35 && this.actionDelay <= 0) {
           out.actionPressed = true;
-          this.actionDelay = 0.6;
+          this.actionDelay = 0.55;
         }
       }
       return out;
@@ -77,6 +83,8 @@ export class BotBrain {
     const enemyDist = nearestEnemy
       ? Math.hypot(nearestEnemy.getPosition().x - pos.x, nearestEnemy.getPosition().z - pos.z)
       : 999;
+
+    let quickDoubleJump = false;
 
     // 1. Mode-specific goal vector
     if (modeId === 'color_drop') {
@@ -107,14 +115,19 @@ export class BotBrain {
           desiredX = high.x - pos.x;
           desiredZ = high.z - pos.z;
           const d = Math.hypot(desiredX, desiredZ);
-          if (d < 2.4 && pos.y < high.y + 0.5) {
+          if (d < 2.6 && pos.y < high.y + 0.5) {
             wantJump = true;
-            if (self.actionCooldown <= 0) wantAction = true;
           }
         }
       } else if (nearestEnemy) {
         desiredX = nearestEnemy.getPosition().x - pos.x;
         desiredZ = nearestEnemy.getPosition().z - pos.z;
+      }
+      // Shove nearby rivals off ledges/crates into the lava!
+      if (nearestEnemy && enemyDist < 2.4 && self.actionCooldown <= 0 && this.actionDelay <= 0) {
+        desiredX = nearestEnemy.getPosition().x - pos.x;
+        desiredZ = nearestEnemy.getPosition().z - pos.z;
+        wantAction = true;
       }
     } else if (modeId === 'king_of_the_ring') {
       const ringRadius = (ctx.modeData.ringRadius as number) ?? 7;
@@ -252,19 +265,94 @@ export class BotBrain {
           }
         }
       }
+    } else if (modeId === 'laser_commander') {
+      const bx = (ctx.modeData.beamX as number) ?? 0;
+      const bz = (ctx.modeData.beamZ as number) ?? 0;
+      const beamState = (ctx.modeData.beamState as string) ?? 'aim';
+      const dx = pos.x - bx;
+      const dz = pos.z - bz;
+      const d = Math.hypot(dx, dz);
+      if (d < 4.2) {
+        desiredX = d > 0.05 ? dx : Math.cos(this.wanderAngle);
+        desiredZ = d > 0.05 ? dz : Math.sin(this.wanderAngle);
+        // Blink away when reticle locks on or fires while we're inside the blast zone!
+        if (
+          (beamState === 'charge' || beamState === 'fire') &&
+          d < 2.0 &&
+          self.actionCooldown <= 0
+        ) {
+          wantAction = true;
+        }
+      } else {
+        if (this.wanderTimer <= 0) {
+          this.wanderAngle = Math.random() * Math.PI * 2;
+          this.wanderTimer = 1.1;
+        }
+        desiredX = Math.cos(this.wanderAngle) - pos.x * 0.14;
+        desiredZ = Math.sin(this.wanderAngle) - pos.z * 0.14;
+      }
     } else if (modeId === 'laser_disco') {
       const beamAngle = (ctx.modeData.discoAngle as number) ?? 0;
-      const distToBeam = Math.abs(Math.sin(beamAngle) * pos.x - Math.cos(beamAngle) * pos.z);
-      if (distToBeam < 1.35) {
-        wantJump = true;
-        if (self.actionCooldown <= 0 && distToBeam < 0.7) wantAction = true;
+      const omega = Math.max(0.45, (ctx.modeData.discoSpeed as number) ?? 0.65);
+      // Exact inverse of Three.js rotation.y = +beamAngle (world -> disco local frame)
+      const c = Math.cos(beamAngle);
+      const s = Math.sin(beamAngle);
+      const lx = pos.x * c - pos.z * s;
+      const lz = pos.x * s + pos.z * c;
+      const r = Math.hypot(pos.x, pos.z);
+
+      // In disco-local frame, bot angle phi INCREASES at +omega; beams lie at multiples of PI/2
+      const phi = Math.atan2(lz, lx);
+      const quarter = Math.PI / 2;
+      const mod = ((phi % quarter) + quarter) % quarter;
+      const angleToNextBeam = quarter - mod;
+      const vel = self.getVelocity();
+      // Account for bot's own tangential motion relative to the sweeping laser!
+      const botTangentialOmega = (pos.x * vel.z - pos.z * vel.x) / Math.max(2.0, r * r);
+      const closingOmega = Math.max(0.35, omega + botTangentialOmega);
+      const timeToBeam = angleToNextBeam / closingOmega;
+
+      // Stay in a comfortable mid-ring (3.2..5.0m) away from the central hub where beams sweep too fast
+      const safeR = Math.min(ctx.arena.halfExtent - 2.1, 4.4);
+      if (r < 2.8) {
+        const outAngle = r > 0.1 ? Math.atan2(pos.z, pos.x) : this.wanderAngle;
+        desiredX = Math.cos(outAngle);
+        desiredZ = Math.sin(outAngle);
+      } else if (r > safeR + 0.9) {
+        desiredX = -pos.x;
+        desiredZ = -pos.z;
+      } else {
+        // Circle steadily against the laser sweep (-z, +x) so jumps cross each laser cleanly
+        const tangentX = -pos.z / Math.max(0.5, r);
+        const tangentZ = pos.x / Math.max(0.5, r);
+        desiredX = tangentX * 0.78 + (-pos.x / Math.max(0.5, r)) * 0.22;
+        desiredZ = tangentZ * 0.78 + (-pos.z / Math.max(0.5, r)) * 0.22;
       }
-      if (this.wanderTimer <= 0) {
-        this.wanderAngle = Math.random() * Math.PI * 2;
-        this.wanderTimer = 1.2;
+
+      if (ctx.elapsed > 0.95) {
+        const feetY = pos.y - 0.45 * self.scaleMultiplier;
+        const needsClearance = feetY <= 3.0;
+        // 1) Start Jump #1 ~0.62s before beam arrival so Double Jump peaks right as the laser passes underneath
+        if (self.isGrounded && timeToBeam < 0.62) {
+          wantJump = true;
+          quickDoubleJump = true;
+        }
+        // 2) Execute mid-air Double Jump ~0.24s into jump to soar cleanly above the y=2.85 top laser tier
+        if (
+          !self.isGrounded &&
+          needsClearance &&
+          timeToBeam < 0.44 &&
+          vel.y < 5.2 &&
+          self.getMaxAirJumps() > 0
+        ) {
+          wantJump = true;
+          quickDoubleJump = true;
+        }
+        // 3) Emergency Blink through the laser wall if still below clearance right before impact!
+        if (needsClearance && timeToBeam < 0.2 && self.actionCooldown <= 0) {
+          wantAction = true;
+        }
       }
-      desiredX = Math.cos(this.wanderAngle);
-      desiredZ = Math.sin(this.wanderAngle);
     } else if (modeId === 'meteor_shower') {
       const hazards = ctx.entities.getHazardSnapshots();
       let threatened = false;
@@ -334,7 +422,7 @@ export class BotBrain {
     // Emergency off-stage Double Jump recovery: steer inward and spend only the same fair
     // mid-air recovery jump allowance that human players have (never infinite mid-air jumping!)
     let emergencyRecover = false;
-    const maxEmergencyAttempts = ctx.hasCard('flappy_jumps') ? 8 : ctx.hasCard('triple_jump') ? 2 : 1;
+    const maxEmergencyAttempts = Math.min(8, Math.max(0, self.getMaxAirJumps()));
     if (!self.isGrounded && !ctx.arena.isOverSolidFloor(pos.x, pos.z) && pos.y < 0.35) {
       desiredX = -pos.x * 8.0;
       desiredZ = -pos.z * 8.0;
@@ -370,7 +458,13 @@ export class BotBrain {
         Math.abs(pos.z) < ctx.arena.halfExtent - 1.8 &&
         ctx.arena.isOverSolidFloor(pos.x, pos.z);
       const nearAction = enemyDist < 6.5 || Math.random() < 0.45;
-      if (self.isGrounded && safeFromEdge && nearAction && modeId !== 'color_drop') {
+      if (
+        self.isGrounded &&
+        safeFromEdge &&
+        nearAction &&
+        modeId !== 'color_drop' &&
+        modeId !== 'laser_disco'
+      ) {
         wantJump = true;
       }
     }
@@ -383,6 +477,8 @@ export class BotBrain {
       if (emergencyRecover) {
         this.emergencyJumpsUsed++;
         this.jumpCooldown = 0.35;
+      } else if (quickDoubleJump) {
+        this.jumpCooldown = 0.22;
       } else {
         this.jumpCooldown = 0.45;
       }

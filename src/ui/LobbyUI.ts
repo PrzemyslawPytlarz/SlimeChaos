@@ -1,23 +1,33 @@
 import {
-  COSMETIC_HATS,
   CosmeticHatId,
+  EYE_STYLES,
+  EyeStyleId,
   getCosmeticHatName,
+  getEyeStyleName,
+  getVisibleCosmeticHats,
   sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
 } from '../core/cosmetics';
 import { localizeMapName, localizeModeName } from '../core/contentI18n';
 import { t } from '../core/i18n';
 import { formatKeyCode, inputBindings } from '../core/InputBindings';
 import {
+  applyMatchPreset,
+  detectActiveMatchPreset,
   getActivePlayerSlots,
   getArenaSizeLabel,
-  getTotalPlannedRounds,
+  MATCH_PRESETS,
+  MatchPresetId,
   MAX_CARDS_PER_DRAFT,
   MAX_PICKS_PER_PLAYER,
+  MAX_PLAYER_JUMPS,
   MAX_ROUND_TIMER,
   MIN_CARDS_PER_DRAFT,
   MIN_PICKS_PER_PLAYER,
+  MIN_PLAYER_JUMPS,
   MIN_ROUND_TIMER,
   saveHostColorIndex,
+  saveHostEyeId,
   saveHostHatId,
   saveHostNickname,
 } from '../core/MatchSettings';
@@ -32,7 +42,9 @@ import {
 } from '../core/types';
 import { LobbyStationId } from '../match/LobbyWorld';
 import { MatchManager } from '../match/MatchManager';
+import { resolveLobbyTeamCount, TeamCountMode } from '../match/TeamAssignment';
 import { NetworkHost } from '../net/NetworkHost';
+import { bindArcadeSelects, closeActiveArcadeSelect, renderArcadeSelectHtml } from './ArcadeSelect';
 import { renderQrCodeSvg } from './QrCodeSvg';
 import { Wardrobe3DRenderer, WardrobePreviewEntry } from './Wardrobe3DRenderer';
 
@@ -53,7 +65,7 @@ function sliderPct(val: number, min: number, max: number): string {
 
 export type LobbyModalKind = 'none' | 'settings' | 'wardrobe' | 'invite_qr';
 export type LobbyConfirmAction = 'none' | 'menu' | 'show_code' | 'stop_online';
-type WardrobeTab = 'name' | 'color' | 'hat';
+type WardrobeTab = 'name' | 'color' | 'eyes' | 'hat';
 
 export interface LobbyNavigationHandlers {
   onBackToMenu: () => void;
@@ -77,6 +89,7 @@ export class LobbyUI {
   private wardrobePlayerId: PlayerId = 0;
   private wardrobeTab: WardrobeTab = 'hat';
   private hatScrollTop = 0;
+  private eyeScrollTop = 0;
   private colorScrollTop = 0;
   private nearStation: LobbyStationId | null = null;
   private nearPlayerId: PlayerId = 0;
@@ -98,10 +111,12 @@ export class LobbyUI {
   }
 
   public unmount(): void {
+    closeActiveArcadeSelect();
     this.wardrobe3D.unmount();
   }
 
   public closeModal(): void {
+    closeActiveArcadeSelect();
     if (this.confirmAction !== 'none') {
       this.confirmAction = 'none';
       if (this.containerRef) this.render(this.containerRef);
@@ -197,15 +212,11 @@ export class LobbyUI {
     const s = this.match.settings;
     const activeSlots = getActivePlayerSlots(s);
     const activeCount = activeSlots.length;
-    const totalRounds = getTotalPlannedRounds(s);
     const canStart = activeCount >= 2;
     const isOnline = this.netHost.isActive();
 
-    const startLabel = !canStart
-      ? t('lobby.needPlayers')
-      : s.modeRotation === 'vote_pool'
-        ? t('lobby.proceedVote')
-        : t('lobby.startMatch');
+    const startLabel =
+      s.modeRotation === 'vote_pool' ? t('lobby.proceedVote') : t('lobby.startMatch');
 
     const joinUrl = isOnline
       ? this.router.buildAbsoluteUrl({ page: 'join', roomCode: this.netHost.roomCode })
@@ -278,6 +289,7 @@ export class LobbyUI {
     const localHostSlotId =
       s.players.find((p) => p.input !== 'off' && p.input !== 'bot' && p.input !== 'remote')?.id ?? null;
 
+    closeActiveArcadeSelect();
     container.innerHTML = `
       <div class="lobby-hud-layer">
         <!-- Top HUD Bar (ESC opens Pause Menu; top-center hideable Room Code) -->
@@ -294,13 +306,7 @@ export class LobbyUI {
             ${topCodeBarHtml}
           </div>
 
-          <div class="lobby-hud-group">
-            ${
-              canStart
-                ? `<span class="mini-pill" data-lobby-summary style="background:#FFE66D; font-size:13px; padding:6px 12px;">${t('lobby.roundsShort', { count: totalRounds })}</span>`
-                : `<span class="mini-pill" data-lobby-summary style="background:#EEF2FF; font-size:12px; padding:5px 11px;">${t('lobby.needPlayers')}</span>`
-            }
-          </div>
+          <div class="lobby-hud-group"></div>
         </div>
 
         <!-- Left-Center Vertical Player List -->
@@ -604,14 +610,11 @@ export class LobbyUI {
                                 <button class="btn btn-sm btn-coral" style="padding:4px 9px; font-size:11px;" data-kick-slot="${idx}">${t('lobby.kick')}</button>
                               </div>
                             `
-                            : `
-                              <select class="lobby-select" data-player-input="${idx}">
-                                ${INPUT_OPTIONS.map(
-                                  (opt) =>
-                                    `<option value="${opt.value}" ${slot.input === opt.value ? 'selected' : ''}>${opt.label}</option>`
-                                ).join('')}
-                              </select>
-                            `
+                            : renderArcadeSelectHtml({
+                                dataAttr: `data-player-input="${idx}"`,
+                                value: slot.input,
+                                options: INPUT_OPTIONS,
+                              })
                         }
                       </div>
                     `;
@@ -629,63 +632,117 @@ export class LobbyUI {
                 </button>
               </div>
 
+              <div class="preset-bar" aria-label="${t('lobby.presetsLabel')}">
+                ${(() => {
+                  const activePreset = detectActiveMatchPreset(s);
+                  return MATCH_PRESETS.map((preset) => {
+                    const isActive = activePreset === preset.id;
+                    return `
+                      <button
+                        class="preset-chip ${isActive ? 'active' : ''}"
+                        type="button"
+                        data-apply-preset="${preset.id}"
+                        style="--preset-accent:${preset.accent};"
+                      >
+                        ${t(`lobby.preset.${preset.id}`)}
+                      </button>
+                    `;
+                  }).join('');
+                })()}
+              </div>
+
               <div class="setting-row">
-                <span class="setting-label">${t('lobby.picksPerPlayer')}</span>
+                <div class="setting-label-col">
+                  <span class="setting-label">${t('lobby.picksPerPlayer')}</span>
+                  <span class="setting-desc">${t('lobby.picksPerPlayerDesc')}</span>
+                </div>
                 <div class="slider-wrap">
-                  <input
-                    class="game-slider"
-                    type="range"
-                    min="${MIN_PICKS_PER_PLAYER}"
-                    max="${MAX_PICKS_PER_PLAYER}"
-                    value="${s.picksPerPlayer}"
-                    style="--slider-pct:${sliderPct(s.picksPerPlayer, MIN_PICKS_PER_PLAYER, MAX_PICKS_PER_PLAYER)};"
-                    data-setting="picksPerPlayer"
-                  />
-                  <strong class="slider-val" data-val="picksPerPlayer">${s.picksPerPlayer}</strong>
+                  <div class="slider-track-shell" style="--slider-pct:${sliderPct(s.picksPerPlayer, MIN_PICKS_PER_PLAYER, MAX_PICKS_PER_PLAYER)};">
+                    <div class="slider-track-rail"><div class="slider-track-fill"></div></div>
+                    <input
+                      class="game-slider"
+                      type="range"
+                      min="${MIN_PICKS_PER_PLAYER}"
+                      max="${MAX_PICKS_PER_PLAYER}"
+                      value="${s.picksPerPlayer}"
+                      data-setting="picksPerPlayer"
+                    />
+                  </div>
+                  <div class="slider-val-box">
+                    <input
+                      class="slider-val-input"
+                      type="number"
+                      min="${MIN_PICKS_PER_PLAYER}"
+                      max="${MAX_PICKS_PER_PLAYER}"
+                      value="${s.picksPerPlayer}"
+                      data-setting-num="picksPerPlayer"
+                    />
+                  </div>
                 </div>
               </div>
 
               <div class="setting-row">
-                <span class="setting-label">${t('lobby.roundTimer')}</span>
+                <div class="setting-label-col">
+                  <span class="setting-label">${t('lobby.roundTimer')}</span>
+                  <span class="setting-desc">${t('lobby.roundTimerDesc')}</span>
+                </div>
                 <div class="slider-wrap">
-                  <input
-                    class="game-slider"
-                    type="range"
-                    min="${MIN_ROUND_TIMER}"
-                    max="${MAX_ROUND_TIMER}"
-                    step="5"
-                    value="${s.roundTimerSeconds}"
-                    style="--slider-pct:${sliderPct(s.roundTimerSeconds, MIN_ROUND_TIMER, MAX_ROUND_TIMER)};"
-                    data-setting="roundTimerSeconds"
-                  />
-                  <strong class="slider-val" data-val="roundTimerSeconds">${s.roundTimerSeconds}s</strong>
+                  <div class="slider-track-shell" style="--slider-pct:${sliderPct(s.roundTimerSeconds, MIN_ROUND_TIMER, MAX_ROUND_TIMER)};">
+                    <div class="slider-track-rail"><div class="slider-track-fill"></div></div>
+                    <input
+                      class="game-slider"
+                      type="range"
+                      min="${MIN_ROUND_TIMER}"
+                      max="${MAX_ROUND_TIMER}"
+                      step="5"
+                      value="${s.roundTimerSeconds}"
+                      data-setting="roundTimerSeconds"
+                    />
+                  </div>
+                  <div class="slider-val-box">
+                    <input
+                      class="slider-val-input"
+                      type="number"
+                      min="${MIN_ROUND_TIMER}"
+                      max="${MAX_ROUND_TIMER}"
+                      value="${s.roundTimerSeconds}"
+                      data-setting-num="roundTimerSeconds"
+                    />
+                    <span class="slider-val-unit">s</span>
+                  </div>
                 </div>
               </div>
 
               <div class="setting-row">
-                <span class="setting-label">${t('lobby.modePool')}</span>
-                <select class="lobby-select setting-select" data-select="modeRotation">
-                  <option value="vote_pool" ${s.modeRotation === 'vote_pool' ? 'selected' : ''}>${t('lobby.modeVotePool')}</option>
-                  ${reg.modes
-                    .map(
-                      (m) =>
-                        `<option value="${m.id}" ${s.modeRotation === m.id ? 'selected' : ''}>${localizeModeName(m)}</option>`
-                    )
-                    .join('')}
-                </select>
+                <div class="setting-label-col">
+                  <span class="setting-label">${t('lobby.modePool')}</span>
+                  <span class="setting-desc">${t('lobby.modePoolDesc')}</span>
+                </div>
+                ${renderArcadeSelectHtml({
+                  className: 'setting-select',
+                  dataAttr: 'data-select="modeRotation"',
+                  value: s.modeRotation,
+                  options: [
+                    { value: 'vote_pool', label: t('lobby.modeVotePool') },
+                    ...reg.modes.map((m) => ({ value: m.id, label: localizeModeName(m) })),
+                  ],
+                })}
               </div>
 
               <div class="setting-row" style="${this.showAdvanced ? '' : 'border-bottom:none;'}">
-                <span class="setting-label">${t('lobby.mapPool')}</span>
-                <select class="lobby-select setting-select" data-select="mapRotation">
-                  <option value="liked_pool" ${s.mapRotation === 'liked_pool' ? 'selected' : ''}>${t('lobby.likedMapsPool')}</option>
-                  ${reg.maps
-                    .map(
-                      (m) =>
-                        `<option value="${m.id}" ${s.mapRotation === m.id ? 'selected' : ''}>${localizeMapName(m)}</option>`
-                    )
-                    .join('')}
-                </select>
+                <div class="setting-label-col">
+                  <span class="setting-label">${t('lobby.mapPool')}</span>
+                  <span class="setting-desc">${t('lobby.mapPoolDesc')}</span>
+                </div>
+                ${renderArcadeSelectHtml({
+                  className: 'setting-select',
+                  dataAttr: 'data-select="mapRotation"',
+                  value: s.mapRotation,
+                  options: [
+                    { value: 'liked_pool', label: t('lobby.likedMapsPool') },
+                    ...reg.maps.map((m) => ({ value: m.id, label: localizeMapName(m) })),
+                  ],
+                })}
               </div>
 
               ${
@@ -693,39 +750,131 @@ export class LobbyUI {
                   ? `
                     <div class="advanced-settings-box">
                       <div class="setting-row">
-                        <span class="setting-label">${t('lobby.cardsPerDraft')}</span>
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.cardsPerDraft')}</span>
+                          <span class="setting-desc">${t('lobby.cardsPerDraftDesc')}</span>
+                        </div>
                         <div class="slider-wrap">
-                          <input
-                            class="game-slider"
-                            type="range"
-                            min="${MIN_CARDS_PER_DRAFT}"
-                            max="${MAX_CARDS_PER_DRAFT}"
-                            value="${s.cardsPerDraft}"
-                            style="--slider-pct:${sliderPct(s.cardsPerDraft, MIN_CARDS_PER_DRAFT, MAX_CARDS_PER_DRAFT)};"
-                            data-setting="cardsPerDraft"
-                          />
-                          <strong class="slider-val" data-val="cardsPerDraft">${s.cardsPerDraft}</strong>
+                          <div class="slider-track-shell" style="--slider-pct:${sliderPct(s.cardsPerDraft, MIN_CARDS_PER_DRAFT, MAX_CARDS_PER_DRAFT)};">
+                            <div class="slider-track-rail"><div class="slider-track-fill"></div></div>
+                            <input
+                              class="game-slider"
+                              type="range"
+                              min="${MIN_CARDS_PER_DRAFT}"
+                              max="${MAX_CARDS_PER_DRAFT}"
+                              value="${s.cardsPerDraft}"
+                              data-setting="cardsPerDraft"
+                            />
+                          </div>
+                          <div class="slider-val-box">
+                            <input
+                              class="slider-val-input"
+                              type="number"
+                              min="${MIN_CARDS_PER_DRAFT}"
+                              max="${MAX_CARDS_PER_DRAFT}"
+                              value="${s.cardsPerDraft}"
+                              data-setting-num="cardsPerDraft"
+                            />
+                          </div>
                         </div>
                       </div>
 
                       <div class="setting-row">
-                        <span class="setting-label">${t('lobby.cleanFirstRound')}</span>
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.playerJumps')}</span>
+                          <span class="setting-desc">${t('lobby.playerJumpsDesc')}</span>
+                        </div>
+                        <div class="slider-wrap">
+                          <div class="slider-track-shell" style="--slider-pct:${sliderPct(s.playerJumps, MIN_PLAYER_JUMPS, MAX_PLAYER_JUMPS)};">
+                            <div class="slider-track-rail"><div class="slider-track-fill"></div></div>
+                            <input
+                              class="game-slider"
+                              type="range"
+                              min="${MIN_PLAYER_JUMPS}"
+                              max="${MAX_PLAYER_JUMPS}"
+                              value="${s.playerJumps}"
+                              data-setting="playerJumps"
+                            />
+                          </div>
+                          <div class="slider-val-box">
+                            <input
+                              class="slider-val-input"
+                              type="number"
+                              min="${MIN_PLAYER_JUMPS}"
+                              max="${MAX_PLAYER_JUMPS}"
+                              value="${s.playerJumps}"
+                              data-setting-num="playerJumps"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="setting-row">
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.cleanFirstRound')}</span>
+                          <span class="setting-desc">${t('lobby.cleanFirstRoundDesc')}</span>
+                        </div>
                         <button class="btn btn-sm ${s.cleanFirstRound ? 'btn-green' : 'btn-white'}" data-toggle="cleanFirstRound">
                           ${s.cleanFirstRound ? t('lobby.on') : t('lobby.off')}
                         </button>
                       </div>
 
                       <div class="setting-row">
-                        <span class="setting-label">${t('lobby.conflictPolicy')}</span>
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.conflictPolicy')}</span>
+                          <span class="setting-desc">${t('lobby.conflictPolicyDesc')}</span>
+                        </div>
                         <button class="btn btn-sm ${s.conflictPolicy === 'BLOCK' ? 'btn-coral' : 'btn-purple'}" data-toggle="conflictPolicy">
                           ${s.conflictPolicy === 'BLOCK' ? t('lobby.conflictBlock') : t('lobby.conflictReplace')}
                         </button>
                       </div>
 
-                      <div class="setting-row" style="border-bottom:none; padding-bottom:0;">
-                        <span class="setting-label">${t('lobby.doubleFinal')}</span>
+                      <div class="setting-row">
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.doubleFinal')}</span>
+                          <span class="setting-desc">${t('lobby.doubleFinalDesc')}</span>
+                        </div>
                         <button class="btn btn-sm ${s.doubleFinalRoundPoints ? 'btn-gold' : 'btn-white'}" data-toggle="doubleFinalRoundPoints">
                           ${s.doubleFinalRoundPoints ? t('lobby.on2x') : t('lobby.off')}
+                        </button>
+                      </div>
+
+                      <div class="setting-row">
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.teamCount')}</span>
+                          <span class="setting-desc">
+                            ${t('lobby.teamCountDesc')} ${(() => {
+                              const resolved = resolveLobbyTeamCount(
+                                activeCount,
+                                s.teamCountMode,
+                                s.fairTeamsOnly
+                              );
+                              return resolved !== null
+                                ? t('lobby.teamStatusOk', { count: resolved })
+                                : t('lobby.teamStatusOff', { players: activeCount });
+                            })()}
+                          </span>
+                        </div>
+                        ${renderArcadeSelectHtml({
+                          className: 'setting-select',
+                          dataAttr: 'data-select="teamCountMode"',
+                          value: String(s.teamCountMode),
+                          options: [
+                            { value: 'auto', label: t('lobby.teamAuto') },
+                            { value: '2', label: t('lobby.teamN', { count: 2 }) },
+                            { value: '3', label: t('lobby.teamN', { count: 3 }) },
+                            { value: '4', label: t('lobby.teamN', { count: 4 }) },
+                          ],
+                        })}
+                      </div>
+
+                      <div class="setting-row" style="border-bottom:none; padding-bottom:0;">
+                        <div class="setting-label-col">
+                          <span class="setting-label">${t('lobby.fairTeams')}</span>
+                          <span class="setting-desc">${t('lobby.fairTeamsDesc')}</span>
+                        </div>
+                        <button class="btn btn-sm ${s.fairTeamsOnly ? 'btn-green' : 'btn-white'}" data-toggle="fairTeamsOnly">
+                          ${s.fairTeamsOnly ? t('lobby.on') : t('lobby.off')}
                         </button>
                       </div>
                     </div>
@@ -743,6 +892,8 @@ export class LobbyUI {
     const slot = this.match.settings.players[this.wardrobePlayerId];
     const currentColor = getSlimeColor(slot?.colorIndex, this.wardrobePlayerId);
     const currentHat = sanitizeCosmeticHatId(slot?.hatId);
+    const currentEye = sanitizeEyeStyleId(slot?.eyeId);
+    const visibleHats = getVisibleCosmeticHats(this.match.getUnlockedHats(this.wardrobePlayerId));
     const takenColors = new Set(
       this.match.settings.players
         .filter((p) => p.id !== this.wardrobePlayerId && p.input !== 'off')
@@ -755,9 +906,9 @@ export class LobbyUI {
 
     const slimePreviewHtml = `
       <div class="wardrobe-preview-stage">
-        <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${currentColor.hex}" data-wardrobe-slime-hat="${currentHat}"></div>
+        <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${currentColor.hex}" data-wardrobe-slime-hat="${currentHat}" data-wardrobe-slime-eye="${currentEye}"></div>
         <div class="wardrobe-color-label" data-wardrobe-color-label>
-          ${escapeHtml(slot?.name ?? 'Player 1')} · ${currentColor.name}${currentHat !== 'none' ? ` · ${escapeHtml(getCosmeticHatName(currentHat))}` : ''}
+          ${escapeHtml(slot?.name ?? 'Player 1')}
         </div>
       </div>
     `;
@@ -765,7 +916,6 @@ export class LobbyUI {
     let tabBodyHtml = '';
     if (this.wardrobeTab === 'name') {
       tabBodyHtml = `
-        ${slimePreviewHtml}
         <div class="wardrobe-field">
           <label class="join-label" for="wardrobe-nick-input">${t('lobby.yourName')}</label>
           <input
@@ -780,7 +930,6 @@ export class LobbyUI {
       `;
     } else if (this.wardrobeTab === 'color') {
       tabBodyHtml = `
-        ${slimePreviewHtml}
         <div class="wardrobe-field">
           <div class="wardrobe-color-scroll" data-wardrobe-color-scroll>
             <div class="wardrobe-swatches">
@@ -804,15 +953,36 @@ export class LobbyUI {
           </div>
         </div>
       `;
+    } else if (this.wardrobeTab === 'eyes') {
+      tabBodyHtml = `
+        <div class="wardrobe-eye-scroll" data-wardrobe-scroll-clip data-wardrobe-eye-scroll>
+          <div class="wardrobe-eye-grid">
+            ${EYE_STYLES.map((eye) => {
+              const isSelected = eye.id === currentEye;
+              return `
+                <button
+                  class="hat-choice-btn hat-choice-3d eye-choice-btn ${isSelected ? 'selected' : ''}"
+                  type="button"
+                  data-pick-eye="${eye.id}"
+                  title="${escapeHtml(getEyeStyleName(eye.id))}"
+                >
+                  <span class="hat-3d-viewport eye-3d-viewport" data-wardrobe-eye="${eye.id}" data-wardrobe-eye-color="${currentColor.hex}"></span>
+                  <span class="hat-choice-name">${escapeHtml(getEyeStyleName(eye.id))}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
     } else {
       tabBodyHtml = `
         <div class="wardrobe-hat-scroll" data-wardrobe-scroll-clip>
           <div class="wardrobe-hat-grid-noscroll">
-            ${COSMETIC_HATS.map((hat) => {
+            ${visibleHats.map((hat) => {
               const isSelected = hat.id === currentHat;
               return `
                 <button
-                  class="hat-choice-btn hat-choice-3d ${isSelected ? 'selected' : ''}"
+                  class="hat-choice-btn hat-choice-3d ${isSelected ? 'selected' : ''} ${hat.secret ? 'is-secret-hat' : ''}"
                   type="button"
                   data-pick-hat="${hat.id}"
                   title="${escapeHtml(getCosmeticHatName(hat.id))}"
@@ -873,12 +1043,20 @@ export class LobbyUI {
             <button class="tab-btn ${this.wardrobeTab === 'color' ? 'active' : ''}" data-wardrobe-tab="color">
               ${t('lobby.slimeColor')}
             </button>
+            <button class="tab-btn ${this.wardrobeTab === 'eyes' ? 'active' : ''}" data-wardrobe-tab="eyes">
+              ${t('lobby.slimeEyes')} (${EYE_STYLES.length})
+            </button>
             <button class="tab-btn ${this.wardrobeTab === 'hat' ? 'active' : ''}" data-wardrobe-tab="hat">
-              ${t('lobby.slimeHat')} (${COSMETIC_HATS.length - 1})
+              ${t('lobby.slimeHat')} (${visibleHats.length - 1})
             </button>
           </div>
 
-          ${tabBodyHtml}
+          <div class="wardrobe-body-layout">
+            ${slimePreviewHtml}
+            <div class="wardrobe-tab-content">
+              ${tabBodyHtml}
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -894,6 +1072,8 @@ export class LobbyUI {
         element: slimeEl,
         colorHex: Number(slimeEl.getAttribute('data-wardrobe-slime') || 0xff4757),
         hatId: sanitizeCosmeticHatId(slimeEl.getAttribute('data-wardrobe-slime-hat')),
+        eyeId: sanitizeEyeStyleId(slimeEl.getAttribute('data-wardrobe-slime-eye')),
+        spin: false,
       });
     }
     container.querySelectorAll<HTMLElement>('[data-wardrobe-hat]').forEach((el) => {
@@ -901,6 +1081,11 @@ export class LobbyUI {
       if (hatId !== 'none') {
         entries.push({ kind: 'hat', key: `host-hat:${hatId}`, element: el, hatId });
       }
+    });
+    container.querySelectorAll<HTMLElement>('[data-wardrobe-eye]').forEach((el) => {
+      const eyeId = sanitizeEyeStyleId(el.getAttribute('data-wardrobe-eye'));
+      const colorHex = Number(el.getAttribute('data-wardrobe-eye-color') || 0xff4757);
+      entries.push({ kind: 'eye', key: `host-eye:${eyeId}`, element: el, eyeId, colorHex });
     });
     this.wardrobe3D.mount(entries);
   }
@@ -965,13 +1150,8 @@ export class LobbyUI {
     const syncHudInPlace = () => {
       const cur = this.match.settings;
       const actCount = getActivePlayerSlots(cur).length;
-      const rounds = getTotalPlannedRounds(cur);
       const canStartNow = actCount >= 2;
 
-      const summaryEl = container.querySelector('[data-lobby-summary]');
-      if (summaryEl) {
-        summaryEl.textContent = canStartNow ? t('lobby.roundsShort', { count: rounds }) : t('lobby.needPlayers');
-      }
       const countEl = container.querySelector('[data-lobby-count]');
       if (countEl) {
         countEl.textContent = `${actCount}/${MAX_PLAYERS}`;
@@ -981,11 +1161,8 @@ export class LobbyUI {
       if (startBtn) {
         startBtn.disabled = !canStartNow;
         startBtn.className = `btn btn-lg ${canStartNow ? 'btn-green' : 'btn-white'}`;
-        startBtn.textContent = !canStartNow
-          ? t('lobby.needPlayers')
-          : cur.modeRotation === 'vote_pool'
-            ? t('lobby.proceedVote')
-            : t('lobby.startMatch');
+        startBtn.textContent =
+          cur.modeRotation === 'vote_pool' ? t('lobby.proceedVote') : t('lobby.startMatch');
       }
 
       cur.players.forEach((slot, idx) => {
@@ -1056,34 +1233,87 @@ export class LobbyUI {
       });
     });
 
-    container.querySelectorAll<HTMLSelectElement>('[data-player-input]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const idx = Number(sel.dataset.playerInput) as PlayerId;
-        const next = structuredClone(this.match.settings);
-        next.players[idx].input = sel.value as InputSlotType;
-        this.match.audio.playUiClick();
+    bindArcadeSelects(container, '[data-player-input]', (sel, nextVal) => {
+      const idx = Number(sel.dataset.playerInput) as PlayerId;
+      const next = structuredClone(this.match.settings);
+      next.players[idx].input = nextVal as InputSlotType;
+      this.match.audio.playUiClick();
+      this.match.updateSettings(next, false);
+      syncHudInPlace();
+      this.render(container);
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-apply-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const presetId = btn.dataset.applyPreset as MatchPresetId;
+        const next = applyMatchPreset(this.match.settings, presetId);
+        this.match.audio.playCardReveal();
         this.match.updateSettings(next, false);
-        syncHudInPlace();
+        this.netHost.broadcastRoomState();
         this.render(container);
       });
     });
 
+    const applyNumericSetting = (
+      key: 'picksPerPlayer' | 'roundTimerSeconds' | 'cardsPerDraft' | 'playerJumps',
+      rawVal: number,
+      syncNumberInput: boolean
+    ) => {
+      const range = container.querySelector<HTMLInputElement>(`[data-setting="${key}"]`);
+      const numEl = container.querySelector<HTMLInputElement>(`[data-setting-num="${key}"]`);
+      const min = Number(range?.min ?? numEl?.min ?? 1);
+      const max = Number(range?.max ?? numEl?.max ?? 100);
+      const clamped = Math.max(min, Math.min(max, Math.round(rawVal)));
+      const next = structuredClone(this.match.settings);
+      next[key] = clamped;
+      this.match.updateSettings(next, false);
+      const actual = this.match.settings[key];
+      const pctStr = sliderPct(actual, min, max);
+      if (range) {
+        range.value = String(actual);
+        range.closest<HTMLElement>('.slider-track-shell')?.style.setProperty('--slider-pct', pctStr);
+      }
+      if (numEl && syncNumberInput) {
+        numEl.value = String(actual);
+      }
+      syncHudInPlace();
+    };
+
     container.querySelectorAll<HTMLInputElement>('[data-setting]').forEach((range) => {
       range.addEventListener('input', () => {
-        const key = range.dataset.setting as 'picksPerPlayer' | 'roundTimerSeconds' | 'cardsPerDraft';
-        const val = Number(range.value);
-        range.style.setProperty('--slider-pct', sliderPct(val, Number(range.min), Number(range.max)));
-        const next = structuredClone(this.match.settings);
-        next[key] = val;
-        this.match.updateSettings(next, false);
-        const valEl = container.querySelector(`[data-val="${key}"]`);
-        if (valEl) {
-          valEl.textContent =
-            key === 'roundTimerSeconds'
-              ? `${this.match.settings[key]}s`
-              : String(this.match.settings[key]);
+        const key = range.dataset.setting as
+          | 'picksPerPlayer'
+          | 'roundTimerSeconds'
+          | 'cardsPerDraft'
+          | 'playerJumps';
+        applyNumericSetting(key, Number(range.value), true);
+      });
+    });
+
+    container.querySelectorAll<HTMLInputElement>('[data-setting-num]').forEach((numInput) => {
+      const key = numInput.dataset.settingNum as
+        | 'picksPerPlayer'
+        | 'roundTimerSeconds'
+        | 'cardsPerDraft'
+        | 'playerJumps';
+      numInput.addEventListener('input', () => {
+        const parsed = Number(numInput.value);
+        if (!Number.isFinite(parsed) || numInput.value.trim() === '') return;
+        const min = Number(numInput.min);
+        const max = Number(numInput.max);
+        if (parsed >= min && parsed <= max) {
+          applyNumericSetting(key, parsed, false);
         }
-        syncHudInPlace();
+      });
+      numInput.addEventListener('change', () => {
+        const parsed = Number(numInput.value);
+        const fallback = this.match.settings[key];
+        applyNumericSetting(key, Number.isFinite(parsed) ? parsed : fallback, true);
+      });
+      numInput.addEventListener('blur', () => {
+        const parsed = Number(numInput.value);
+        const fallback = this.match.settings[key];
+        applyNumericSetting(key, Number.isFinite(parsed) ? parsed : fallback, true);
       });
     });
 
@@ -1103,6 +1333,13 @@ export class LobbyUI {
           next.conflictPolicy = next.conflictPolicy === 'BLOCK' ? 'REPLACE' : 'BLOCK';
           btn.textContent = next.conflictPolicy === 'BLOCK' ? t('lobby.conflictBlock') : t('lobby.conflictReplace');
           btn.className = `btn btn-sm ${next.conflictPolicy === 'BLOCK' ? 'btn-coral' : 'btn-purple'}`;
+        } else if (key === 'fairTeamsOnly') {
+          next.fairTeamsOnly = !next.fairTeamsOnly;
+          this.match.audio.playUiClick();
+          this.match.updateSettings(next, false);
+          syncHudInPlace();
+          this.render(container);
+          return;
         }
         this.match.audio.playUiClick();
         this.match.updateSettings(next, false);
@@ -1110,15 +1347,24 @@ export class LobbyUI {
       });
     });
 
-    container.querySelectorAll<HTMLSelectElement>('[data-select]').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        const key = sel.dataset.select as 'modeRotation' | 'mapRotation';
-        const next = structuredClone(this.match.settings);
-        next[key] = sel.value;
+    bindArcadeSelects(container, '[data-select]', (sel, nextVal) => {
+      const key = sel.dataset.select as 'modeRotation' | 'mapRotation' | 'teamCountMode';
+      const next = structuredClone(this.match.settings);
+      if (key === 'teamCountMode') {
+        next.teamCountMode =
+          nextVal === '2' || nextVal === '3' || nextVal === '4'
+            ? (Number(nextVal) as TeamCountMode)
+            : 'auto';
         this.match.audio.playUiClick();
         this.match.updateSettings(next, false);
         syncHudInPlace();
-      });
+        this.render(container);
+        return;
+      }
+      next[key] = nextVal;
+      this.match.audio.playUiClick();
+      this.match.updateSettings(next, false);
+      syncHudInPlace();
     });
   }
 
@@ -1147,6 +1393,10 @@ export class LobbyUI {
       next.players[this.wardrobePlayerId].name = nickInput.value;
       if (this.wardrobePlayerId === 0 && next.players[0].input !== 'remote') {
         saveHostNickname(nickInput.value);
+      }
+      const labelEl = container.querySelector<HTMLElement>('[data-wardrobe-color-label]');
+      if (labelEl) {
+        labelEl.textContent = nickInput.value.trim() || `Player ${this.wardrobePlayerId + 1}`;
       }
       this.match.updateSettings(next, false);
       this.netHost.broadcastRoomState();
@@ -1182,12 +1432,42 @@ export class LobbyUI {
       });
     });
 
-    const hatScroll = container.querySelector<HTMLElement>('[data-wardrobe-scroll-clip]');
+    container.querySelectorAll<HTMLButtonElement>('[data-pick-eye]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const eyeId = sanitizeEyeStyleId(btn.dataset.pickEye) as EyeStyleId;
+        const next = structuredClone(this.match.settings);
+        next.players[this.wardrobePlayerId].eyeId = eyeId;
+        if (this.wardrobePlayerId === 0 && next.players[0].input !== 'remote') {
+          saveHostEyeId(eyeId);
+        }
+        this.match.audio.playCardReveal();
+        this.match.updateSettings(next, false);
+        this.netHost.broadcastRoomState();
+        this.render(container);
+      });
+    });
+
+    const hatScroll = container.querySelector<HTMLElement>('.wardrobe-hat-scroll');
     if (hatScroll) {
       hatScroll.scrollTop = this.hatScrollTop;
-      hatScroll.addEventListener('scroll', () => {
-        this.hatScrollTop = hatScroll.scrollTop;
-      });
+      hatScroll.addEventListener(
+        'scroll',
+        () => {
+          this.hatScrollTop = hatScroll.scrollTop;
+        },
+        { passive: true }
+      );
+    }
+    const eyeScroll = container.querySelector<HTMLElement>('[data-wardrobe-eye-scroll]');
+    if (eyeScroll) {
+      eyeScroll.scrollTop = this.eyeScrollTop;
+      eyeScroll.addEventListener(
+        'scroll',
+        () => {
+          this.eyeScrollTop = eyeScroll.scrollTop;
+        },
+        { passive: true }
+      );
     }
     const colorScroll = container.querySelector<HTMLElement>('[data-wardrobe-color-scroll]');
     if (colorScroll) {

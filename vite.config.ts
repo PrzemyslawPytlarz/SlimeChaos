@@ -27,7 +27,7 @@ function githubPagesSpaPlugin(basePath: string): Plugin {
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Chaos Cards Party</title>
+    <title>Slime Chaos</title>
     <script>
       (function () {
         var fullPath = window.location.pathname + window.location.search + window.location.hash;

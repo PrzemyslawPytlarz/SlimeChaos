@@ -3,6 +3,8 @@ import { t } from '../core/i18n';
 import { getSlotPalette, PlayerId } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
 import { VOTES_PER_PLAYER } from '../match/ModeVotePool';
+import { encodeModeVote } from '../match/TeamAssignment';
+import { modeSupportsTeams } from '../modes/BaseGameMode';
 import { InputProvider } from '../player/InputProvider';
 import { getModeIconSvg } from './icons';
 
@@ -34,6 +36,7 @@ export class ModeVoteUI {
     const slots = this.match.getActiveSlots();
     const modes = this.match.registry.modes;
     const allModeIds = this.match.registry.getAllModeIds();
+    const teamEligible = this.match.getTeamEligibleModeIds();
     const cols = 5;
     let dirty = false;
     let voteChanged = false;
@@ -62,7 +65,8 @@ export class ModeVoteUI {
             slot.id,
             chosen.id,
             this.match.codex,
-            allModeIds
+            allModeIds,
+            teamEligible
           );
           if (ok) {
             this.match.audio.playCardReveal();
@@ -121,6 +125,8 @@ export class ModeVoteUI {
     const activeLikedSet = new Set(
       this.match.codex.getLikedIds(this.mouseVoterId, 'modes', allModeIds)
     );
+    const activeTeamCount = this.match.getActiveTeamCount();
+    const teamEligible = this.match.getTeamEligibleModeIds();
     const canLocalVote = slots.some(
       (s) => s.input !== 'bot' && s.input !== 'remote' && !pool.isPlayerDone(s.id)
     );
@@ -171,11 +177,15 @@ export class ModeVoteUI {
           <div class="vote-grid">
             ${modes
               .map((m, idx) => {
-                const voterColors: string[] = [];
+                const canTeam = activeTeamCount !== null && modeSupportsTeams(m);
+                const teamEntryId = encodeModeVote(m.id, true);
+                const ffaVoterColors: string[] = [];
+                const teamVoterColors: string[] = [];
                 for (const s of slots) {
                   const pColor = getSlotPalette(s).css;
                   for (const pickedId of pool.getPlayerPicks(s.id)) {
-                    if (pickedId === m.id) voterColors.push(pColor);
+                    if (pickedId === m.id) ffaVoterColors.push(pColor);
+                    else if (pickedId === teamEntryId) teamVoterColors.push(pColor);
                   }
                 }
                 const cursorsHere = slots.filter(
@@ -190,7 +200,7 @@ export class ModeVoteUI {
                   cursorsHere.length > 0 ? getSlotPalette(cursorsHere[0]) : null;
                 return `
                   <div
-                    class="vote-tile ${blockedForMouse ? 'blocked-for-active' : ''} ${!canLocalVote ? 'vote-locked' : ''}"
+                    class="vote-tile ${canTeam ? 'has-team-choice' : ''} ${blockedForMouse ? 'blocked-for-active' : ''} ${!canLocalVote ? 'vote-locked' : ''}"
                     data-vote-mode="${m.id}"
                   >
                     ${
@@ -199,9 +209,9 @@ export class ModeVoteUI {
                         : ''
                     }
                     ${
-                      voterColors.length > 0
+                      !canTeam && ffaVoterColors.length > 0
                         ? `<div class="vote-picks-dots">
-                             ${voterColors
+                             ${ffaVoterColors
                                .map(
                                  (css) =>
                                    `<span class="vote-pick-dot" style="background:${css};"></span>`
@@ -217,6 +227,44 @@ export class ModeVoteUI {
                     <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
                       ${blockedForMouse ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
                     </div>
+                    ${
+                      canTeam
+                        ? `
+                          <div class="vote-variant-row">
+                            <button
+                              class="vote-variant-btn is-ffa"
+                              type="button"
+                              data-vote-entry="${m.id}"
+                              ${blockedForMouse || !canLocalVote ? 'disabled' : ''}
+                            >
+                              <span>${t('vote.ffa')}</span>
+                              ${
+                                ffaVoterColors.length > 0
+                                  ? `<span class="vote-variant-dots">${ffaVoterColors
+                                      .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                      .join('')}</span>`
+                                  : ''
+                              }
+                            </button>
+                            <button
+                              class="vote-variant-btn is-team"
+                              type="button"
+                              data-vote-entry="${teamEntryId}"
+                              ${blockedForMouse || !canLocalVote ? 'disabled' : ''}
+                            >
+                              <span>${t('vote.team', { count: activeTeamCount })}</span>
+                              ${
+                                teamVoterColors.length > 0
+                                  ? `<span class="vote-variant-dots">${teamVoterColors
+                                      .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                      .join('')}</span>`
+                                  : ''
+                              }
+                            </button>
+                          </div>
+                        `
+                        : ''
+                    }
                   </div>
                 `;
               })
@@ -234,23 +282,41 @@ export class ModeVoteUI {
       });
     });
 
+    const submitMouseEntry = (entry: string) => {
+      const voterSlot = this.match.settings.players[this.mouseVoterId];
+      if (!voterSlot || voterSlot.input === 'bot' || voterSlot.input === 'remote') return;
+      const ok = pool.submitPick(
+        this.mouseVoterId,
+        entry,
+        this.match.codex,
+        allModeIds,
+        teamEligible
+      );
+      if (ok) {
+        this.match.audio.playCardReveal();
+        this.advanceMouseVoterIfNeeded();
+        if (pool.areAllPlayersDone(activeIds)) {
+          this.match.finalizeModeVoteAndBegin();
+        } else {
+          this.match.emitChange();
+        }
+      } else {
+        this.match.audio.playWarning();
+      }
+    };
+
+    container.querySelectorAll<HTMLButtonElement>('[data-vote-entry]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const entry = btn.dataset.voteEntry;
+        if (entry) submitMouseEntry(entry);
+      });
+    });
+
     container.querySelectorAll<HTMLElement>('[data-vote-mode]').forEach((tile) => {
       tile.addEventListener('click', () => {
-        const voterSlot = this.match.settings.players[this.mouseVoterId];
-        if (!voterSlot || voterSlot.input === 'bot' || voterSlot.input === 'remote') return;
-        const modeId = tile.dataset.voteMode!;
-        const ok = pool.submitPick(this.mouseVoterId, modeId, this.match.codex, allModeIds);
-        if (ok) {
-          this.match.audio.playCardReveal();
-          this.advanceMouseVoterIfNeeded();
-          if (pool.areAllPlayersDone(activeIds)) {
-            this.match.finalizeModeVoteAndBegin();
-          } else {
-            this.match.emitChange();
-          }
-        } else {
-          this.match.audio.playWarning();
-        }
+        const modeId = tile.dataset.voteMode;
+        if (modeId) submitMouseEntry(modeId);
       });
     });
 

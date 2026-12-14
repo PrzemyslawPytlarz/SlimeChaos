@@ -141,6 +141,7 @@ export class ZombieTagMode extends BaseGameMode {
     showStandings: false,
     gridType: 'none',
     allowRespawn: false,
+    supportsTeamVariant: false,
     accentColor: '#2B3A67',
     create: () => new ZombieTagMode(),
   };
@@ -308,6 +309,9 @@ export class VampireArenaMode extends BaseGameMode {
   }
 
   public getStandings(ctx: RoundContext): StandingsEntry[] {
+    if (ctx.isTeamRound) {
+      return this.buildTeamStandings(ctx, (sum) => `${Math.ceil(sum)} HP`, 100, (p) => p.health);
+    }
     return [...ctx.players]
       .sort((a, b) => b.health - a.health || Number(b.alive) - Number(a.alive))
       .map((p) => ({

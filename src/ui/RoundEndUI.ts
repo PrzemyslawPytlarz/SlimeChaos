@@ -1,10 +1,8 @@
-import { sanitizeCosmeticHatId } from '../core/cosmetics';
+import { sanitizeCosmeticHatId, sanitizeEyeStyleId } from '../core/cosmetics';
 import { t } from '../core/i18n';
 import { getSlotPalette, PlayerId } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
 import { Wardrobe3DRenderer, WardrobePreviewEntry } from './Wardrobe3DRenderer';
-
-const RANK_LABELS = ['1ST', '2ND', '3RD', '4TH'];
 
 interface PlayerAbsorbState {
   playerId: PlayerId;
@@ -87,7 +85,7 @@ export class RoundEndUI {
                 const pal = getSlotPalette(slot, pl.playerId);
                 const prev = this.match.previousMatchScores.get(pl.playerId) ?? 0;
                 const target = this.match.matchScores.get(pl.playerId) ?? prev + pl.pointsAwarded;
-                const rankLabel = RANK_LABELS[pl.rank - 1] ?? `${pl.rank}TH`;
+                const rankLabel = `#${pl.rank}`;
                 const startPct = Math.min(100, (prev / this.maxBarScore) * 100);
 
                 // Generate staggered flying golden orbs (+1 each) curving into the slime!
@@ -135,9 +133,22 @@ export class RoundEndUI {
               })
               .join('')}
           </div>
+          ${
+            this.match.isSandboxMode && this.match.sandboxFromCodex
+              ? `<div style="display:flex; justify-content:center; margin-top:12px;">
+                  <button class="btn btn-md btn-gold" data-round-end-codex="1">${t('hud.backToCodex')}</button>
+                </div>`
+              : ''
+          }
         </div>
       </div>
     `;
+
+    container.querySelector('[data-round-end-codex]')?.addEventListener('click', () => {
+      this.match.audio.playUiClick();
+      this.unmount();
+      this.match.goToCodex();
+    });
 
     // Cache live DOM references, orb impact timings, & mount real 3D softbody slimes!
     const previewEntries: WardrobePreviewEntry[] = [];
@@ -159,6 +170,7 @@ export class RoundEndUI {
           colorHex: pal.hex,
           colorCss: pal.css,
           hatId: sanitizeCosmeticHatId(slot?.hatId),
+          eyeId: sanitizeEyeStyleId(slot?.eyeId),
           excited: false,
           spin: false,
         });

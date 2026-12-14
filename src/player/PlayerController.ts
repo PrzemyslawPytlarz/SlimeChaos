@@ -1,7 +1,12 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type * as THREE from 'three';
 import { AudioManager } from '../core/AudioManager';
-import { CosmeticHatId, sanitizeCosmeticHatId } from '../core/cosmetics';
+import {
+  CosmeticHatId,
+  EyeStyleId,
+  sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
+} from '../core/cosmetics';
 import { PlayerRuntimeView } from '../core/RoundContext';
 import { getSlimeColor, InputSlotType, PlayerId, Vec3Like } from '../core/types';
 import type { PlayerNetSnapshot } from '../net/NetProtocol';
@@ -33,6 +38,9 @@ export class PlayerController implements PlayerRuntimeView {
   public colorCss: string;
   public colorHex: number;
   public cosmeticHatId: CosmeticHatId = 'none';
+  public eyeStyleId: EyeStyleId = 'classic';
+  public teamId: number | null = null;
+  public teamColorHex: number | null = null;
   public readonly mesh: CharacterMesh;
   public readonly botBrain: BotBrain;
 
@@ -92,7 +100,8 @@ export class PlayerController implements PlayerRuntimeView {
     scene: THREE.Scene,
     audio: AudioManager,
     colorIndex?: number,
-    hatId?: CosmeticHatId
+    hatId?: CosmeticHatId,
+    eyeId?: EyeStyleId
   ) {
     this.id = id;
     this.name = name;
@@ -103,6 +112,7 @@ export class PlayerController implements PlayerRuntimeView {
     this.colorCss = col.css;
     this.colorHex = col.hex;
     this.cosmeticHatId = sanitizeCosmeticHatId(hatId);
+    this.eyeStyleId = sanitizeEyeStyleId(eyeId);
     this.rapier = rapier;
     this.world = world;
     this.audio = audio;
@@ -110,6 +120,7 @@ export class PlayerController implements PlayerRuntimeView {
     this.botBrain = new BotBrain(id + 1);
     this.mesh = new CharacterMesh(name, this.colorHex, this.colorCss);
     this.mesh.setCosmeticHat(this.cosmeticHatId);
+    this.mesh.setEyeStyle(this.eyeStyleId);
     this.mesh.addToScene(scene);
 
     const bodyDesc = rapier.RigidBodyDesc.dynamic()
@@ -297,6 +308,18 @@ export class PlayerController implements PlayerRuntimeView {
     this.mesh.setCosmeticHat(clean);
   }
 
+  public setEyeStyle(eyeId: EyeStyleId | undefined): void {
+    const clean = sanitizeEyeStyleId(eyeId);
+    this.eyeStyleId = clean;
+    this.mesh.setEyeStyle(clean);
+  }
+
+  public setTeam(teamId: number | null, colorHex: number | null): void {
+    this.teamId = teamId;
+    this.teamColorHex = colorHex;
+    this.mesh.setTeamColor(colorHex);
+  }
+
   public setOpacity(alpha: number): void {
     this.mesh.setOpacity(alpha);
   }
@@ -321,6 +344,10 @@ export class PlayerController implements PlayerRuntimeView {
     return this.mesh.getOverheadTag();
   }
 
+  public getMaxAirJumps(): number {
+    return this.stats.maxAirJumps;
+  }
+
   public exportNetSnapshot(actionCooldownRatio: number): PlayerNetSnapshot {
     const pos = this.getPosition();
     const vel = this.getVelocity();
@@ -337,7 +364,9 @@ export class PlayerController implements PlayerRuntimeView {
       grounded: this.isGrounded,
       scale: Number(this.scaleMultiplier.toFixed(3)),
       hat: this.mesh.getHatType(),
+      held: this.mesh.getHeldItemType(),
       tint: this.mesh.getBodyTint(),
+      teamColor: this.teamColorHex,
       opacity: Number(this.mesh.getOpacity().toFixed(2)),
       bubble: this.mesh.isBubbleVisible(),
       bubbleColor: this.mesh.getBubbleColorHex(),
@@ -678,11 +707,20 @@ export class PlayerController implements PlayerRuntimeView {
       this.standingStillTime = 0;
     }
 
-    // Stealth visuals
+    // Stealth visuals:
+    // - Stealth Sprint: body, eyes, hat & held item vanish completely, but ground shadow remains visible (0.02)!
+    // - Camo Freeze: must stand still briefly (0.65s) to fade & vanish completely including ground shadow (0.0)!
     if (this.stats.stealthSprint) {
-      this.setOpacity(horizSpeed > 1.4 ? 0.14 : 1.0);
+      this.setOpacity(horizSpeed > 1.4 ? 0.02 : 1.0);
     } else if (this.stats.camoFreeze) {
-      this.setOpacity(horizSpeed < 0.35 ? 0.14 : 1.0);
+      if (this.standingStillTime >= 0.65) {
+        this.setOpacity(0.0);
+      } else if (this.standingStillTime > 0.35) {
+        const t = (this.standingStillTime - 0.35) / 0.3;
+        this.setOpacity(1.0 - t * 0.75);
+      } else {
+        this.setOpacity(1.0);
+      }
     } else {
       this.setOpacity(1.0);
     }

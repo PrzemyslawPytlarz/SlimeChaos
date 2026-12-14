@@ -1,0 +1,16 @@
+{
+  "name": "Slime Chaos",
+  "short_name": "Slime Chaos",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#171a2b",
+  "theme_color": "#171a2b",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,4 +1,9 @@
-import { CosmeticHatId, sanitizeCosmeticHatId } from '../core/cosmetics';
+import {
+  CosmeticHatId,
+  EyeStyleId,
+  sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
+} from '../core/cosmetics';
 import { t } from '../core/i18n';
 import { sanitizeRoomCode } from '../core/Router';
 import { ClientKind, SLIME_COLORS } from '../core/types';
@@ -11,6 +16,7 @@ export interface JoinRoomHandlers {
 const NICK_STORAGE_KEY = 'ccp_last_nickname';
 const COLOR_STORAGE_KEY = 'ccp_last_color';
 const HAT_STORAGE_KEY = 'ccp_last_hat';
+const EYE_STORAGE_KEY = 'ccp_last_eye';
 
 export function getSavedNickname(): string {
   try {
@@ -78,6 +84,28 @@ export function saveHatId(hatId: CosmeticHatId): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(HAT_STORAGE_KEY, clean);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getSavedEyeId(): EyeStyleId {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return sanitizeEyeStyleId(window.localStorage.getItem(EYE_STORAGE_KEY));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'classic';
+}
+
+export function saveEyeId(eyeId: EyeStyleId): void {
+  const clean = sanitizeEyeStyleId(eyeId);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(EYE_STORAGE_KEY, clean);
     }
   } catch {
     // Ignore storage errors

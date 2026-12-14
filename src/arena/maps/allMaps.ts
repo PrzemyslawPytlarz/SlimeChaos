@@ -33,7 +33,10 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       // Pushable crates
       arena.addCrate(-2.4, 0, -2.4, 0.95, 0xff9f1c, 0x8d5524);
       arena.addCrate(2.4, 0, 2.4, 0.95, 0xff9f1c, 0x8d5524);
+      arena.addCrate(-2.4, 0, 2.4, 0.95, 0xff9f1c, 0x8d5524);
+      arena.addCrate(2.4, 0, -2.4, 0.95, 0xff9f1c, 0x8d5524);
       arena.addCrate(0, 0.95, 0, 0.9, 0xffb703, 0x8d5524);
+      arena.addCrate(-5.2, 1.15, -5.2, 0.9, 0xffb703, 0x8d5524);
       arena.spawnPoints.push(
         { x: -4.2, y: 1.4, z: 0 },
         { x: 4.2, y: 1.4, z: 0 },
@@ -81,6 +84,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       }
       arena.addCrate(-5.8, 0, 0, 0.95, 0xe76f51, 0x6b2c1a);
       arena.addCrate(5.8, 0, 0, 0.95, 0xe76f51, 0x6b2c1a);
+      arena.addCrate(0, 0, -5.8, 0.95, 0xe76f51, 0x6b2c1a);
+      arena.addCrate(0, 0, 5.8, 0.95, 0xe76f51, 0x6b2c1a);
       arena.spawnPoints.push(
         { x: -5.8, y: 1.4, z: -2.8 },
         { x: 5.8, y: 1.4, z: 2.8 },
@@ -132,6 +137,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addBumper(4.5, 0, 4.8, 0xff6b6b);
       arena.addCrate(-4.8, 0, 3.6, 0.95);
       arena.addCrate(4.8, 0, -3.6, 0.95);
+      arena.addCrate(-5.6, 1.1, 0, 0.92);
+      arena.addCrate(5.6, 1.1, 0, 0.92);
       arena.spawnPoints.push(
         { x: -4.4, y: 1.4, z: -2.4 },
         { x: 4.4, y: 1.4, z: -2.4 },
@@ -197,6 +204,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addBumper(3.5, 0, 4.1, 0xff595e);
       arena.addCrate(3.4, 0, -4.2, 0.92, 0xf4a261, 0x2b2d42);
       arena.addCrate(-3.4, 0, 4.2, 0.92, 0xf4a261, 0x2b2d42);
+      arena.addCrate(0, 1.25, -6.2, 0.92, 0xffd166, 0x2b2d42);
+      arena.addCrate(0, 1.25, 6.2, 0.92, 0xffd166, 0x2b2d42);
       arena.spawnPoints.push(
         { x: -4.2, y: 1.4, z: -4.4 },
         { x: 4.2, y: 1.4, z: -4.4 },
@@ -283,7 +292,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
           arena.addBouncePad(sx * 2.1, 0, sz * 2.1, 0x22c55e, 13.8);
         }
       }
-      arena.addCrate(0, 0, 0, 0.95, 0xfacc15, 0x8b5e34);
+      arena.addCrate(-1.1, 0, -1.1, 0.95, 0xfacc15, 0x8b5e34);
+      arena.addCrate(1.1, 0, 1.1, 0.95, 0xfacc15, 0x8b5e34);
       arena.spawnPoints.push(
         { x: -1.8, y: 1.4, z: 0 },
         { x: 1.8, y: 1.4, z: 0 },
@@ -335,6 +345,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addBouncePad(5.8, 0, 0, 0xffbe0b, 14.2);
       arena.addCrate(0, 0, 0, 0.95, 0x9b5de5, 0x00f5d4);
       arena.addCrate(-1.4, 0, 0, 0.9, 0xf15bb5, 0xffbe0b);
+      arena.addCrate(-5.7, 1.0, -5.7, 0.92, 0x9b5de5, 0x00f5d4);
+      arena.addCrate(5.7, 1.0, 5.7, 0.92, 0xf15bb5, 0xffbe0b);
       arena.spawnPoints.push(
         { x: -4.2, y: 1.4, z: 0 },
         { x: 4.2, y: 1.4, z: 0 },
@@ -395,6 +407,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       }
       arena.addCrate(-5.9, 0, -2.5, 0.92, 0xff6d00, 0x292326);
       arena.addCrate(5.9, 0, 2.5, 0.92, 0xff6d00, 0x292326);
+      arena.addCrate(-5.9, 0, 2.5, 0.92, 0xff6d00, 0x292326);
+      arena.addCrate(5.9, 0, -2.5, 0.92, 0xff6d00, 0x292326);
       arena.spawnPoints.push(
         { x: 0, y: 1.4, z: -5.8 },
         { x: 0, y: 1.4, z: 5.8 },
@@ -475,6 +489,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addBouncePad(3.4, 0, 3.4, 0x00f5d4, 13.8);
       arena.addCrate(3.1, 0, -2.6, 0.94, 0x90e0ef, 0x0077b6);
       arena.addCrate(-3.1, 0, 2.6, 0.94, 0x90e0ef, 0x0077b6);
+      arena.addCrate(-3.1, 0, -1.8, 0.94, 0x90e0ef, 0x0077b6);
+      arena.addCrate(3.1, 0, 1.8, 0.94, 0x90e0ef, 0x0077b6);
       arena.spawnPoints.push(
         { x: -3.2, y: 1.4, z: 0 },
         { x: 3.2, y: 1.4, z: 0 },
@@ -517,6 +533,9 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addCrate(0, 1.1, 0, 0.94, 0xd4a373, 0x5c3d2e);
       arena.addCrate(0, 0, -4.4, 0.94, 0xd4a373, 0x5c3d2e);
       arena.addCrate(0, 0, 4.4, 0.94, 0xd4a373, 0x5c3d2e);
+      arena.addCrate(-5.7, 1.6, -5.7, 0.94, 0xd4a373, 0x5c3d2e);
+      arena.addCrate(5.7, 1.6, 5.7, 0.94, 0xd4a373, 0x5c3d2e);
+      arena.addCrate(-5.7, 1.6, 5.7, 0.94, 0xd4a373, 0x5c3d2e);
       arena.spawnPoints.push(
         { x: -3.2, y: 1.4, z: -2.8 },
         { x: 3.2, y: 1.4, z: -2.8 },
@@ -577,6 +596,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addBouncePad(5.2, 0.25, 0, 0xff70a6, 13.8);
       arena.addCrate(2.5, 0, -4.8, 0.92, 0xffb703, 0xd62828);
       arena.addCrate(-2.5, 0, 4.8, 0.92, 0xffb703, 0xd62828);
+      arena.addCrate(0, 0, -5.2, 0.92, 0xffb703, 0xd62828);
+      arena.addCrate(0, 0, 5.2, 0.92, 0xffb703, 0xd62828);
       arena.spawnPoints.push(
         { x: -3.2, y: 1.4, z: -4.8 },
         { x: 3.2, y: 1.4, z: -4.8 },
@@ -621,6 +642,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       arena.addBumper(4.5, 0, 1.8, 0xff2e93);
       arena.addCrate(4.4, 0, -2.5, 0.92, 0x00f5d4, 0x1a1438);
       arena.addCrate(-4.4, 0, 2.5, 0.92, 0xff2e93, 0x1a1438);
+      arena.addCrate(0, 1.35, -3.9, 0.9, 0x00f5d4, 0x1a1438);
+      arena.addCrate(0, 1.35, 3.9, 0.9, 0xff2e93, 0x1a1438);
       arena.spawnPoints.push(
         { x: -4.2, y: 1.4, z: -4.2 },
         { x: 4.2, y: 1.4, z: -4.2 },
@@ -705,6 +728,8 @@ export const ALL_MAPS: readonly MapMetadata[] = [
       // Marshmallow crates
       arena.addCrate(-2.4, 0, 0.8, 0.92, 0xffffff, 0xffafcc);
       arena.addCrate(2.4, 0, -0.8, 0.92, 0xffffff, 0xa2d2ff);
+      arena.addCrate(0.8, 0, 2.4, 0.92, 0xffffff, 0xffafcc);
+      arena.addCrate(-0.8, 0, -2.4, 0.92, 0xffffff, 0xa2d2ff);
       arena.spawnPoints.push(
         { x: -2.8, y: 1.4, z: -1.4 },
         { x: 2.8, y: 1.4, z: 1.4 },

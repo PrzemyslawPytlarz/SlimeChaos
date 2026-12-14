@@ -1,5 +1,12 @@
 import { SerializedCodexProfile } from '../core/CodexPreferences';
-import { CosmeticHatId, sanitizeCosmeticHatId } from '../core/cosmetics';
+import {
+  CosmeticHatId,
+  EyeStyleId,
+  getSavedUnlockedHats,
+  sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
+  saveUnlockedHats,
+} from '../core/cosmetics';
 import { ClientKind, PlayerId } from '../core/types';
 import { PlayerInputFrame } from '../player/InputProvider';
 import {
@@ -72,6 +79,7 @@ export class NetworkClient {
   private playerName = 'Player';
   private preferredColorIndex?: number;
   private preferredHatId: CosmeticHatId = 'none';
+  private preferredEyeId: EyeStyleId = 'classic';
   private codexProfile: SerializedCodexProfile = {
     unlikedModes: [],
     unlikedMaps: [],
@@ -96,7 +104,8 @@ export class NetworkClient {
     name: string,
     codexProfile: SerializedCodexProfile,
     preferredColorIndex?: number,
-    preferredHatId?: CosmeticHatId
+    preferredHatId?: CosmeticHatId,
+    preferredEyeId?: EyeStyleId
   ): void {
     this.disconnect();
     this.intentionallyClosed = false;
@@ -105,6 +114,7 @@ export class NetworkClient {
     this.playerName = name.trim().slice(0, 16) || 'Player';
     this.preferredColorIndex = preferredColorIndex;
     this.preferredHatId = sanitizeCosmeticHatId(preferredHatId);
+    this.preferredEyeId = sanitizeEyeStyleId(preferredEyeId);
     this.codexProfile = codexProfile;
     this.sessionToken = getOrCreateToken(this.roomCode);
 
@@ -165,6 +175,8 @@ export class NetworkClient {
           name: this.playerName,
           colorIndex: this.preferredColorIndex,
           hatId: this.preferredHatId,
+          eyeId: this.preferredEyeId,
+          unlockedHats: getSavedUnlockedHats(),
           kind: this.kind,
           codexProfile: this.codexProfile,
         });
@@ -275,10 +287,16 @@ export class NetworkClient {
     }
   }
 
-  public sendLobbyUpdate(update: { name?: string; colorIndex?: number; hatId?: CosmeticHatId }): void {
+  public sendLobbyUpdate(update: {
+    name?: string;
+    colorIndex?: number;
+    hatId?: CosmeticHatId;
+    eyeId?: EyeStyleId;
+  }): void {
     if (update.name) this.playerName = update.name.trim().slice(0, 16) || this.playerName;
     if (typeof update.colorIndex === 'number') this.preferredColorIndex = update.colorIndex;
     if (update.hatId !== undefined) this.preferredHatId = sanitizeCosmeticHatId(update.hatId);
+    if (update.eyeId !== undefined) this.preferredEyeId = sanitizeEyeStyleId(update.eyeId);
     this.sendReliable({ type: 'C2H_LOBBY_UPDATE', ...update });
   }
 
@@ -324,6 +342,16 @@ export class NetworkClient {
 
       case 'H2C_ROOM_STATE':
         this.latestRoomState = msg.roomState;
+        if (this.assignedSlotId !== null) {
+          const unlocked = msg.roomState.unlockedHatsByPlayer?.[String(this.assignedSlotId)];
+          if (unlocked && unlocked.length > 0) {
+            saveUnlockedHats([...getSavedUnlockedHats(), ...unlocked]);
+          }
+          const mySlot = msg.roomState.settings.players[this.assignedSlotId];
+          if (mySlot?.hatId) {
+            this.preferredHatId = sanitizeCosmeticHatId(mySlot.hatId);
+          }
+        }
         this.callbacks.onRoomState?.(msg.roomState);
         break;
 
@@ -345,6 +373,12 @@ export class NetworkClient {
 
       case 'H2C_CONTROLLER_STATE':
         this.latestControllerState = msg.state;
+        if (msg.state.unlockedHats && msg.state.unlockedHats.length > 0) {
+          saveUnlockedHats([...getSavedUnlockedHats(), ...msg.state.unlockedHats]);
+        }
+        if (msg.state.hatId) {
+          this.preferredHatId = sanitizeCosmeticHatId(msg.state.hatId);
+        }
         this.callbacks.onControllerState?.(msg.state);
         break;
 

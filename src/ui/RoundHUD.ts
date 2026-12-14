@@ -1,4 +1,5 @@
 import { localizeActionLabel, localizeCardName, localizeModeName } from '../core/contentI18n';
+import { localizeInRoundText, localizeStandingsValue } from '../core/gameTextI18n';
 import { t } from '../core/i18n';
 import {
   formatGamepadButton,
@@ -8,8 +9,6 @@ import {
 } from '../core/InputBindings';
 import { CHAOS_CATEGORY_COLORS, getSlotPalette } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
-
-const RANK_LABELS = ['1ST', '2ND', '3RD', '4TH'];
 
 export class RoundHUD {
   private lastMarkupKey = '';
@@ -67,17 +66,18 @@ export class RoundHUD {
         </div>
       `;
     } else if (hud.bannerText) {
+      const bannerInfo = localizeInRoundText(hud.bannerText);
       // Pre-round GET READY! / GO! shows briefly at top-upper; all live match events sit cleanly at the top!
       if (this.match.phase === 'ROUND_INTRO' || hud.bannerText === 'GO!') {
         topEventToastHtml = `
           <div class="hud-event-toast" style="background:${hud.bannerColor}; font-size:34px; padding:10px 34px;">
-            ${hud.bannerText}
+            ${bannerInfo.text}
           </div>
         `;
       } else {
         topEventToastHtml = `
           <div class="hud-event-toast" style="background:${hud.bannerColor};">
-            ${hud.bannerText}
+            ${bannerInfo.text}
           </div>
         `;
       }
@@ -91,7 +91,7 @@ export class RoundHUD {
           ${hud.standings
             .map((entry, idx) => {
               const pct = Math.max(0, Math.min(100, (entry.score / Math.max(1, entry.maxScore)) * 100));
-              const rankText = RANK_LABELS[idx] ?? `${idx + 1}TH`;
+              const rankText = `#${idx + 1}`;
               return `
                 <div class="standings-row" style="opacity:${entry.alive ? 1 : 0.5};">
                   <div class="standings-header">
@@ -99,7 +99,7 @@ export class RoundHUD {
                       <span class="rank-badge" style="background:${idx === 0 ? '#FFB703' : '#E9EEFA'};">${rankText}</span>
                       <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${entry.name}</span>
                     </div>
-                    <span style="color:var(--ink);">${entry.displayValue}</span>
+                    <span style="color:var(--ink);">${localizeStandingsValue(entry.displayValue)}</span>
                   </div>
                   <div class="pill-bar-track">
                     <div class="pill-bar-fill" style="width:${pct.toFixed(1)}%; background:${entry.color};"></div>
@@ -113,7 +113,19 @@ export class RoundHUD {
     }
 
     // Conditional compact Action pill (zero excess words!)
-    const localizedAction = hud.actionLabel ? localizeActionLabel(hud.actionLabel) : null;
+    const localHumansForAction = this.match
+      .getActiveSlots()
+      .filter((s) => s.input !== 'bot' && s.input !== 'remote');
+    const primaryActor = localHumansForAction[0]
+      ? rc.players.find((p) => p.id === localHumansForAction[0].id)
+      : undefined;
+    const resolvedActionRaw =
+      mode.id === 'laser_commander' && primaryActor
+        ? primaryActor.role === 'pilot'
+          ? 'FIRE'
+          : 'BLINK'
+        : hud.actionLabel;
+    const localizedAction = resolvedActionRaw ? localizeActionLabel(resolvedActionRaw) : null;
     const actionPillHtml = localizedAction
       ? `<div class="hud-action-pill">
           ${localizedAction}
@@ -170,12 +182,50 @@ export class RoundHUD {
         ? `<div class="hud-controls-hint">${controlsParts.join('<span class="hud-ctrl-sep">·</span>')}</div>`
         : '';
 
+    const backToCodexHtml =
+      this.match.isSandboxMode && this.match.sandboxFromCodex
+        ? `<button class="btn btn-sm btn-gold" style="pointer-events:auto;" data-return-codex="1">${t('hud.backToCodex')}</button>`
+        : '';
+
+    const killFeedItems = hud.killFeed ?? [];
+    const killFeedHtml =
+      killFeedItems.length > 0
+        ? `
+          <div class="hud-kill-feed">
+            ${killFeedItems
+              .map((item) => {
+                if (item.killerName) {
+                  return `
+                    <div class="kill-feed-item">
+                      <span class="kill-feed-dot" style="background:${item.killerColor ?? '#FFB703'};"></span>
+                      <span class="kill-feed-name">${escapeHtml(item.killerName)}</span>
+                      <span class="kill-feed-arrow">&rarr;</span>
+                      <span class="kill-feed-dot" style="background:${item.victimColor};"></span>
+                      <span class="kill-feed-name is-victim">${escapeHtml(item.victimName)}</span>
+                    </div>
+                  `;
+                }
+                return `
+                  <div class="kill-feed-item">
+                    <span class="kill-feed-dot" style="background:${item.victimColor};"></span>
+                    <span class="kill-feed-name is-victim">${escapeHtml(item.victimName)}</span>
+                    <span class="kill-feed-out">${t('hud.outTag')}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
     const html = `
       <div class="hud-layer">
         <div class="hud-top-bar">
           <div class="hud-sticker-group">
+            ${backToCodexHtml}
             <div class="hud-sticker" style="background:#FFB703;">${roundLabel}</div>
             <div class="hud-sticker" style="background:${mode.accentColor}; color:#fff;">${localizeModeName(mode)}</div>
+            ${hud.isTeamRound ? `<div class="hud-sticker" style="background:#00B4D8; color:#fff;">${t('hud.teamBadge')}</div>` : ''}
             ${actionPillHtml}
           </div>
 
@@ -190,9 +240,26 @@ export class RoundHUD {
         </div>
 
         <div class="hud-timer ${timerUrgent ? 'urgent' : ''}">${timerSec}</div>
+        ${killFeedHtml}
 
         <div class="hud-top-events">
-          ${hud.modeStatusText ? `<div class="hud-mode-status">${hud.modeStatusText}</div>` : ''}
+          ${(() => {
+            if (!hud.modeStatusText) return '';
+            const statusInfo = localizeInRoundText(hud.modeStatusText);
+            const styleStr = statusInfo.textColor
+              ? ` style="color:${statusInfo.textColor}; border-color:${statusInfo.accentColor ?? statusInfo.textColor};"`
+              : '';
+            return `<div class="hud-mode-status"${styleStr}>${statusInfo.text}</div>`;
+          })()}
+          ${(() => {
+            if (!hud.modeProgress) return '';
+            const pct = Math.max(0, Math.min(100, hud.modeProgress.ratio * 100));
+            return `
+              <div class="hud-mode-progress ${hud.modeProgress.urgent ? 'urgent' : ''}">
+                <div class="hud-mode-progress-fill" style="width:${pct.toFixed(1)}%; background:${hud.modeProgress.color};"></div>
+              </div>
+            `;
+          })()}
           ${topEventToastHtml}
         </div>
         ${controlsHintHtml}
@@ -205,5 +272,18 @@ export class RoundHUD {
     if (html === this.lastMarkupKey) return;
     this.lastMarkupKey = html;
     container.innerHTML = html;
+
+    container.querySelector('[data-return-codex]')?.addEventListener('click', () => {
+      this.match.audio.playUiClick();
+      this.match.goToCodex();
+    });
   }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }

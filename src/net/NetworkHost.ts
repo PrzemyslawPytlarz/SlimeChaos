@@ -1,4 +1,4 @@
-import { sanitizeCosmeticHatId } from '../core/cosmetics';
+import { isSecretHatId, sanitizeCosmeticHatId, sanitizeEyeStyleId } from '../core/cosmetics';
 import { getSavedHostNickname } from '../core/MatchSettings';
 import { getSlotPalette, MAX_PLAYERS, PlayerId, RemotePlayerInfo, SLIME_COLORS } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
@@ -375,8 +375,17 @@ export class NetworkHost {
         }
         if (msg.hatId !== undefined) {
           const cleanHat = sanitizeCosmeticHatId(msg.hatId);
-          if (next.players[slotId].hatId !== cleanHat) {
+          const allowed =
+            !isSecretHatId(cleanHat) || this.match.getUnlockedHats(slotId).includes(cleanHat);
+          if (allowed && next.players[slotId].hatId !== cleanHat) {
             next.players[slotId].hatId = cleanHat;
+            dirty = true;
+          }
+        }
+        if (msg.eyeId !== undefined) {
+          const cleanEye = sanitizeEyeStyleId(msg.eyeId);
+          if (next.players[slotId].eyeId !== cleanEye) {
+            next.players[slotId].eyeId = cleanEye;
             dirty = true;
           }
         }
@@ -395,7 +404,8 @@ export class NetworkHost {
           slotId,
           msg.modeId,
           this.match.codex,
-          allModeIds
+          allModeIds,
+          this.match.getTeamEligibleModeIds()
         );
         if (ok) {
           this.match.audio.playCardReveal();
@@ -531,12 +541,19 @@ export class NetworkHost {
     if (msg.codexProfile) {
       this.match.codex.setRemoteProfileOverride(freeSlot, msg.codexProfile);
     }
+    this.match.setPlayerUnlockedHats(freeSlot, msg.unlockedHats ?? []);
 
     const next = structuredClone(this.match.settings);
     next.players[freeSlot].input = 'remote';
     next.players[freeSlot].name = cleanName;
     if (msg.hatId !== undefined) {
-      next.players[freeSlot].hatId = sanitizeCosmeticHatId(msg.hatId);
+      const cleanHat = sanitizeCosmeticHatId(msg.hatId);
+      const allowed =
+        !isSecretHatId(cleanHat) || this.match.getUnlockedHats(freeSlot).includes(cleanHat);
+      next.players[freeSlot].hatId = allowed ? cleanHat : 'none';
+    }
+    if (msg.eyeId !== undefined) {
+      next.players[freeSlot].eyeId = sanitizeEyeStyleId(msg.eyeId);
     }
     // Assign preferred color if free, otherwise pick first unused color among active players
     const takenColors = new Set(
@@ -866,6 +883,7 @@ export class NetworkHost {
       currentRoundIndex: this.match.currentRoundIndex,
       totalPlannedRounds: this.match.totalPlannedRounds,
       isSuddenDeath: this.match.isSuddenDeath,
+      isTeamRound: this.match.currentRoundIsTeam,
       currentModeId: this.match.currentModeId,
       currentMapId: this.match.currentMapId,
       activeCardIds: [...this.match.draftManager.getActiveCardIds()],
@@ -873,6 +891,8 @@ export class NetworkHost {
       previousMatchScores: prevScoresObj,
       roundEndElapsed: this.match.roundEndElapsed,
       lastRoundOutcome: this.match.lastRoundOutcome,
+      playerAwards: this.match.matchAwards,
+      unlockedHatsByPlayer: this.match.exportUnlockedHatsRecord(),
       modeVote,
       draft,
     };
@@ -891,10 +911,14 @@ export class NetworkHost {
       const modeAction = rc.mode.meta.actionSpec;
       const hasDashMines = rc.ctx.hasCard('dash_mines');
       const roleAllowed = !modeAction?.roleOnly || modeAction.roleOnly === pView.role;
-      if (modeAction && roleAllowed && hasDashMines) {
-        actionLabel = `${modeAction.label} + MINE`;
-      } else if (modeAction && roleAllowed) {
-        actionLabel = modeAction.label;
+      let resolvedLabel = modeAction?.label ?? null;
+      if (rc.mode.meta.id === 'laser_commander' && resolvedLabel) {
+        resolvedLabel = pView.role === 'pilot' ? 'FIRE' : 'BLINK';
+      }
+      if (resolvedLabel && roleAllowed && hasDashMines) {
+        actionLabel = `${resolvedLabel} + MINE`;
+      } else if (resolvedLabel && roleAllowed) {
+        actionLabel = resolvedLabel;
       } else if (hasDashMines) {
         actionLabel = 'DROP MINE';
       }
@@ -952,6 +976,8 @@ export class NetworkHost {
       playerName: slot?.name ?? `Player ${slotId + 1}`,
       colorIndex: slot?.colorIndex ?? slotId,
       hatId: sanitizeCosmeticHatId(slot?.hatId),
+      eyeId: sanitizeEyeStyleId(slot?.eyeId),
+      unlockedHats: this.match.getUnlockedHats(slotId),
       takenColorIndices,
       nearStation,
       phase: this.match.phase,
@@ -970,6 +996,8 @@ export class NetworkHost {
       actionLabel,
       actionCooldownRatio,
       voteRemaining: Math.max(0, VOTES_PER_PLAYER - myVotePicks.length),
+      activeTeamCount: this.match.getActiveTeamCount(),
+      isTeamRound: this.match.currentRoundIsTeam,
       likedModeIds,
       myVotePicks,
       combinedVoteCounts,

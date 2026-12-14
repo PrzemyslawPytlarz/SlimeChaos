@@ -1,5 +1,6 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { localizeColorName } from '../core/gameTextI18n';
 import { AudioManager } from '../core/AudioManager';
 import { ArenaRuntimeView, GridTileInfo } from '../core/RoundContext';
 import {
@@ -517,15 +518,21 @@ export class BaseArena implements ArenaRuntimeView {
     if (this.billboardCanvas && this.billboardTex) {
       const ctx = this.billboardCanvas.getContext('2d');
       if (ctx) {
+        const displayLabel = localizeColorName(colorName);
         ctx.clearRect(0, 0, 512, 192);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        let fontSize = 104;
+        while (fontSize > 48) {
+          ctx.font = `${fontSize}px 'Titan One', 'Fredoka', 'Arial Rounded MT Bold', system-ui, sans-serif`;
+          if (ctx.measureText(displayLabel).width <= 452) break;
+          fontSize -= 6;
+        }
         ctx.lineWidth = 14;
         ctx.strokeStyle = '#111524';
-        ctx.font = '900 108px system-ui, sans-serif';
-        ctx.strokeText(colorName, 256, 102);
+        ctx.strokeText(displayLabel, 256, 102, 460);
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(colorName, 256, 102);
+        ctx.fillText(displayLabel, 256, 102, 460);
         this.billboardTex.needsUpdate = true;
       }
     }
@@ -757,6 +764,199 @@ export class BaseArena implements ArenaRuntimeView {
 
   public isOverSolidFloor(x: number, z: number): boolean {
     return this.getSafeGroundHeightAt(x, z) > -50;
+  }
+
+  /**
+   * Returns true if a sphere (e.g. a One-Shot laser bolt) intersects any solid 3D arena
+   * obstacle: static blocks/walls/pillars/platforms, moving platforms, pushable crates, or bumpers.
+   */
+  public hitsObstacle(x: number, y: number, z: number, radius: number): boolean {
+    const rSq = radius * radius;
+    const hitBox = (
+      minX: number,
+      maxX: number,
+      minY: number,
+      maxY: number,
+      minZ: number,
+      maxZ: number
+    ): boolean => {
+      const cx = Math.max(minX, Math.min(maxX, x));
+      const cy = Math.max(minY, Math.min(maxY, y));
+      const cz = Math.max(minZ, Math.min(maxZ, z));
+      const dx = x - cx;
+      const dy = y - cy;
+      const dz = z - cz;
+      return dx * dx + dy * dy + dz * dz < rSq;
+    };
+
+    for (const b of this.staticBounds) {
+      if (hitBox(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ)) {
+        return true;
+      }
+    }
+
+    for (const mp of this.movingPlatforms) {
+      const px = mp.group.position.x;
+      const py = mp.group.position.y;
+      const pz = mp.group.position.z;
+      if (
+        hitBox(
+          px - mp.width * 0.5,
+          px + mp.width * 0.5,
+          py - mp.height * 0.5,
+          py + mp.height * 0.5,
+          pz - mp.depth * 0.5,
+          pz + mp.depth * 0.5
+        )
+      ) {
+        return true;
+      }
+    }
+
+    for (const crate of this.crates) {
+      const cp = crate.getPosition();
+      const half = crate.size * 0.5;
+      if (hitBox(cp.x - half, cp.x + half, cp.y - half, cp.y + half, cp.z - half, cp.z + half)) {
+        return true;
+      }
+    }
+
+    for (const bumper of this.bumpers) {
+      if (y > bumper.y + 1.15 + radius || y < bumper.y - 0.1 - radius) continue;
+      const dx = x - bumper.x;
+      const dz = z - bumper.z;
+      const minR = bumper.radius * 0.92 + radius;
+      if (dx * dx + dz * dz < minR * minR) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Resolves horizontal (XZ) collision for a projectile (e.g. a bouncing Dodgeball) against all
+   * solid 3D arena obstacles whose vertical span overlaps the projectile height, returning the
+   * pushed-out position and outward bounce normal.
+   */
+  public resolveObstacleCollision(
+    wx: number,
+    wy: number,
+    wz: number,
+    radius: number
+  ): { hit: boolean; x: number; z: number; nx: number; nz: number } {
+    let x = wx;
+    let z = wz;
+    let hit = false;
+    let nx = 0;
+    let nz = 0;
+    const vMargin = Math.min(radius * 0.45, 0.2);
+
+    const resolveBoxXZ = (
+      minX: number,
+      maxX: number,
+      minY: number,
+      maxY: number,
+      minZ: number,
+      maxZ: number
+    ) => {
+      if (wy + vMargin <= minY || wy - vMargin >= maxY) return;
+      const cx = Math.max(minX, Math.min(maxX, x));
+      const cz = Math.max(minZ, Math.min(maxZ, z));
+      const dx = x - cx;
+      const dz = z - cz;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < radius * radius) {
+        hit = true;
+        if (distSq > 0.000001) {
+          const dist = Math.sqrt(distSq);
+          const push = radius - dist;
+          const pnx = dx / dist;
+          const pnz = dz / dist;
+          x += pnx * push;
+          z += pnz * push;
+          nx += pnx;
+          nz += pnz;
+        } else {
+          const penLeft = x - minX;
+          const penRight = maxX - x;
+          const penBack = z - minZ;
+          const penFront = maxZ - z;
+          const m = Math.min(penLeft, penRight, penBack, penFront);
+          if (m === penLeft) {
+            x = minX - radius;
+            nx -= 1;
+          } else if (m === penRight) {
+            x = maxX + radius;
+            nx += 1;
+          } else if (m === penBack) {
+            z = minZ - radius;
+            nz -= 1;
+          } else {
+            z = maxZ + radius;
+            nz += 1;
+          }
+        }
+      }
+    };
+
+    for (const b of this.staticBounds) {
+      resolveBoxXZ(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ);
+    }
+
+    for (const mp of this.movingPlatforms) {
+      const px = mp.group.position.x;
+      const py = mp.group.position.y;
+      const pz = mp.group.position.z;
+      resolveBoxXZ(
+        px - mp.width * 0.5,
+        px + mp.width * 0.5,
+        py - mp.height * 0.5,
+        py + mp.height * 0.5,
+        pz - mp.depth * 0.5,
+        pz + mp.depth * 0.5
+      );
+    }
+
+    for (const crate of this.crates) {
+      const cp = crate.getPosition();
+      const half = crate.size * 0.5;
+      resolveBoxXZ(cp.x - half, cp.x + half, cp.y - half, cp.y + half, cp.z - half, cp.z + half);
+    }
+
+    for (const bumper of this.bumpers) {
+      if (wy + vMargin <= bumper.y - 0.1 || wy - vMargin >= bumper.y + 1.15) continue;
+      const dx = x - bumper.x;
+      const dz = z - bumper.z;
+      const minR = bumper.radius * 0.92 + radius;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minR * minR) {
+        hit = true;
+        if (dSq > 0.000001) {
+          const d = Math.sqrt(dSq);
+          const push = minR - d;
+          const pnx = dx / d;
+          const pnz = dz / d;
+          x += pnx * push;
+          z += pnz * push;
+          nx += pnx;
+          nz += pnz;
+        } else {
+          x += minR;
+          nx += 1;
+        }
+      }
+    }
+
+    if (hit) {
+      const nLen = Math.hypot(nx, nz);
+      if (nLen > 0.0001) {
+        nx /= nLen;
+        nz /= nLen;
+      }
+    }
+
+    return { hit, x, z, nx, nz };
   }
 
   /**

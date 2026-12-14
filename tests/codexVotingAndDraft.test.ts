@@ -24,18 +24,21 @@ function makeMemoryStorage() {
 }
 
 describe('Codex Preferences, Mode Vote Pool, Chaos Draft & Match Settings', () => {
-  it('enforces MatchSettings bounds including hard 60s max timer and round counts', () => {
+  it('enforces MatchSettings bounds including timer, picks, and draft card limits', () => {
     const s = createDefaultMatchSettings();
-    s.roundTimerSeconds = 120;
-    s.picksPerPlayer = 9;
-    s.cardsPerDraft = 12;
+    s.roundTimerSeconds = 300;
+    s.picksPerPlayer = 25;
+    s.cardsPerDraft = 18;
+    s.playerJumps = 9;
     const clean = sanitizeMatchSettings(s);
     expect(clean.roundTimerSeconds).toBe(MAX_ROUND_TIMER);
-    expect(clean.picksPerPlayer).toBe(4);
-    expect(clean.cardsPerDraft).toBe(6);
+    expect(clean.picksPerPlayer).toBe(12);
+    expect(clean.cardsPerDraft).toBe(10);
+    expect(clean.playerJumps).toBe(5);
 
-    // Default settings have bots OFF (only P1 enabled; P2-P4 off)
+    // Default settings have bots OFF (only P1 enabled; P2-P4 off) and default 2 jumps (double jump)
     const def = createDefaultMatchSettings();
+    expect(def.playerJumps).toBe(2);
     expect(def.players[0].input).toBe('keyboard_p1');
     expect(def.players[1].input).toBe('off');
     expect(def.players[2].input).toBe('off');
@@ -50,44 +53,63 @@ describe('Codex Preferences, Mode Vote Pool, Chaos Draft & Match Settings', () =
     expect(getTotalPlannedRounds(def)).toBe(8);
   });
 
-  it('persists per-player P1-P4 Codex liked pools independently and supports copy-to-all', () => {
+  it('shares one unified local Codex across all local players while honoring per-player remote online overrides', () => {
     const storage = makeMemoryStorage();
     const codex = new CodexPreferences(storage);
     const allCards = contentRegistry.getAllCardIds();
 
-    // Everything starts liked by default
+    // Everything starts enabled by default
     expect(codex.getLikedIds(0, 'cards', allCards)).toHaveLength(40);
 
-    // P1 likes only 6 specific cards
+    // Local Codex enables only 6 specific cards -> applies to ALL local players (0, 1, 2, 3)
     codex.clearTab(0, 'cards', allCards);
-    const p1Favs = ['moon_gravity', 'turbo_speed', 'ice_rink', 'tiny_mode', 'minefield', 'dizzy_camera'];
-    p1Favs.forEach((id) => codex.setLiked(0, 'cards', id, true));
+    const localEnabled = ['moon_gravity', 'turbo_speed', 'ice_rink', 'tiny_mode', 'minefield', 'dizzy_camera'];
+    localEnabled.forEach((id) => codex.setLiked(0, 'cards', id, true));
 
     expect(codex.getLikedIds(0, 'cards', allCards)).toEqual(
-      allCards.filter((id) => p1Favs.includes(id))
+      allCards.filter((id) => localEnabled.includes(id))
     );
-    // P2 unaffected
-    expect(codex.getLikedIds(1, 'cards', allCards)).toHaveLength(40);
+    expect(codex.getLikedIds(1, 'cards', allCards)).toHaveLength(6);
+    expect(codex.getLikedIds(2, 'cards', allCards)).toHaveLength(6);
 
-    // Reload from storage verifies persistence
+    // Reload from storage verifies persistence of shared local Codex
     const reloaded = new CodexPreferences(storage);
     expect(reloaded.getLikedIds(0, 'cards', allCards)).toHaveLength(6);
-    expect(reloaded.getLikedIds(1, 'cards', allCards)).toHaveLength(40);
-
-    // Copy P1 -> All Players
-    reloaded.copyProfileToAll(0);
-    expect(reloaded.getLikedIds(2, 'cards', allCards)).toHaveLength(6);
     expect(reloaded.getLikedIds(3, 'cards', allCards)).toHaveLength(6);
+
+    // Remote online player (slot 1) uses their OWN personal Codex settings independently!
+    reloaded.setRemoteProfileOverride(1, {
+      unlikedModes: [],
+      unlikedMaps: [],
+      unlikedCards: allCards.filter((id) => id !== 'zero_g_float' && id !== 'bubble_shield'),
+    });
+    expect(reloaded.getLikedIds(1, 'cards', allCards)).toEqual(
+      allCards.filter((id) => id === 'zero_g_float' || id === 'bubble_shield')
+    );
+    // Local host (slot 0) remains unaffected
+    expect(reloaded.getLikedIds(0, 'cards', allCards)).toHaveLength(6);
+
+    // Online map rotation strictly uses the Host's enabled maps (ignoring remote guests' map overrides)
+    const allMaps = contentRegistry.getAllMapIds();
+    reloaded.clearTab(0, 'maps', allMaps);
+    reloaded.setLiked(0, 'maps', 'floating_courtyard', true);
+    reloaded.setLiked(0, 'maps', 'pinball_palace', true);
+    expect(reloaded.getActiveLikedMaps([0, 1], [0, 1], allMaps)).toEqual([
+      'floating_courtyard',
+      'pinball_palace',
+    ]);
   });
 
   it('enforces Move-or-Die Mode Vote liked filtering, duplicates allowed, and draw-without-replacement', () => {
     const codex = new CodexPreferences(makeMemoryStorage());
     const allModes = contentRegistry.getAllModeIds();
 
-    // Restrict P1 to only sumo_knockout & hot_potato
+    // Restrict local Codex (slot 0) to only sumo_knockout & hot_potato;
+    // give remote online player (slot 1) their own full Codex override!
     codex.clearTab(0, 'modes', allModes);
     codex.setLiked(0, 'modes', 'sumo_knockout', true);
     codex.setLiked(0, 'modes', 'hot_potato', true);
+    codex.setRemoteProfileOverride(1, { unlikedModes: [], unlikedMaps: [], unlikedCards: [] });
 
     const votePool = new ModeVotePool();
     votePool.reset([0, 1]);

@@ -4,22 +4,30 @@ import { PlayerId } from '../core/types';
 import { PlayerInputFrame } from '../player/InputProvider';
 import { BaseGameMode, ModeEndCheck, ModeMetadata } from './BaseGameMode';
 
-// 9. Laser Commander [Action: OVERCHARGE (Pilot only)]
+// 9. Laser Commander [Action: FIRE (Pilot) / BLINK (Runners)]
+const LC_AUTO_FIRE_SECONDS = 3.4;
+const LC_EARLY_FIRE_LOCK = 0.55;
+const LC_CHARGE_DURATION = 0.45;
+const LC_FIRE_DURATION = 0.38;
+const LC_BLAST_RADIUS = 1.32;
+
 export class LaserCommanderMode extends BaseGameMode {
   public readonly meta: ModeMetadata = {
     id: 'laser_commander',
     name: 'Laser Commander',
-    description: 'One player operates an overhead Death Laser turret while runners dodge below!',
-    rulesSummary: 'Pilot steers the laser beam (immune to displacement cards) & triggers Overcharge.',
+    description:
+      'Players take turns aiming the overhead Death Laser! It charges and fires automatically, then swaps pilot while runners dodge with Blink.',
+    rulesSummary:
+      'Aim with inertia until the bar fills (or press Action to fire early). After each shot the turret swaps to the next player; runners can Blink!',
     actionSpec: {
-      label: 'OVERCHARGE',
+      label: 'FIRE / BLINK',
       cooldown: 3.2,
-      description: 'Widen and supercharge the Death Laser (Pilot only)',
-      roleOnly: 'pilot',
+      description: 'Pilot fires laser early / Runners blink out of the blast zone',
     },
     showStandings: false,
     gridType: 'none',
     allowRespawn: false,
+    supportsTeamVariant: false,
     accentColor: '#2B3A67',
     create: () => new LaserCommanderMode(),
   };
@@ -27,10 +35,20 @@ export class LaserCommanderMode extends BaseGameMode {
   private pilotId: PlayerId = 0;
   private beamX = 0;
   private beamZ = 0;
-  private overchargeTimer = 0;
+  private beamVx = 0;
+  private beamVz = 0;
+  private beamState: 'aim' | 'charge' | 'fire' = 'aim';
+  private aimTimer = LC_AUTO_FIRE_SECONDS;
+  private turnElapsed = 0;
+  private stateTimer = 0;
+  private chargeTickAccum = 0;
+  private blinkGrace = new Map<PlayerId, number>();
+  private savedGroundPos = new Map<PlayerId, { x: number; y: number; z: number }>();
+
   private turretGroup: THREE.Group | null = null;
   private beamMesh: THREE.Mesh | null = null;
   private impactRing: THREE.Mesh | null = null;
+  private chargeDisc: THREE.Mesh | null = null;
 
   public onStart(ctx: RoundContext): void {
     super.onStart(ctx);
@@ -38,23 +56,33 @@ export class LaserCommanderMode extends BaseGameMode {
     this.pilotId = chosen.id;
     this.beamX = 0;
     this.beamZ = 0;
-    this.overchargeTimer = 0;
-    ctx.modeData.beamX = 0;
-    ctx.modeData.beamZ = 0;
+    this.beamVx = 0;
+    this.beamVz = 0;
+    this.beamState = 'aim';
+    this.aimTimer = LC_AUTO_FIRE_SECONDS;
+    this.turnElapsed = 0;
+    this.stateTimer = 0;
+    this.chargeTickAccum = 0;
+    this.blinkGrace.clear();
+    this.savedGroundPos.clear();
 
     for (const p of ctx.players) {
+      const sp = p.getPosition();
+      this.savedGroundPos.set(p.id, { x: sp.x, y: sp.y, z: sp.z });
       if (p.id === this.pilotId) {
         p.role = 'pilot';
         p.movementLocked = true; // Protected from all displacement/kill Chaos Cards!
         p.setPosition(0, 6.4, -7.8);
+        p.setVelocity(0, 0, 0);
         p.setOverheadTag('PILOT');
       } else {
         p.role = 'runner';
+        p.movementLocked = false;
         p.setOverheadTag('RUNNER');
       }
     }
 
-    // Build overhead turret perch + giant vertical Death Laser beam
+    // Build overhead turret perch + targeting reticle + filling charge disc + vertical laser beam
     this.turretGroup = new THREE.Group();
     const perch = new THREE.Mesh(
       new THREE.CylinderGeometry(1.3, 1.0, 0.5, 16),
@@ -65,91 +93,338 @@ export class LaserCommanderMode extends BaseGameMode {
 
     this.beamMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.48, 0.48, 12, 16),
-      new THREE.MeshBasicMaterial({ color: 0xff2e63, transparent: true, opacity: 0.85 })
+      new THREE.MeshBasicMaterial({ color: 0xffd43b, transparent: true, opacity: 0.18 })
     );
     this.beamMesh.position.set(0, 6, 0);
     this.turretGroup.add(this.beamMesh);
 
-    const ringGeo = new THREE.RingGeometry(0.55, 0.95, 24);
+    const ringGeo = new THREE.RingGeometry(LC_BLAST_RADIUS - 0.16, LC_BLAST_RADIUS + 0.04, 32);
     ringGeo.rotateX(-Math.PI / 2);
     this.impactRing = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide })
     );
-    this.impactRing.position.set(0, 0.08, 0);
+    this.impactRing.position.set(0, 0.09, 0);
     this.turretGroup.add(this.impactRing);
+
+    const discGeo = new THREE.CircleGeometry(LC_BLAST_RADIUS - 0.14, 32);
+    discGeo.rotateX(-Math.PI / 2);
+    this.chargeDisc = new THREE.Mesh(
+      discGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffd43b,
+        transparent: true,
+        opacity: 0.25,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.chargeDisc.position.set(0, 0.075, 0);
+    this.turretGroup.add(this.chargeDisc);
 
     ctx.scene.add(this.turretGroup);
     ctx.setModeStatus(`PILOT: ${chosen.name}`);
+    this.syncModeDataAndVisuals(ctx);
   }
 
   public onFixedUpdate(ctx: RoundContext, dt: number, inputs: Map<PlayerId, PlayerInputFrame>): void {
+    // Tick blink/drop invulnerability grace timers
+    for (const [pid, t] of [...this.blinkGrace.entries()]) {
+      if (t - dt <= 0) this.blinkGrace.delete(pid);
+      else this.blinkGrace.set(pid, t - dt);
+    }
+
+    // If current pilot somehow died, immediately hand turret to another alive player
+    const curPilot = ctx.getPlayer(this.pilotId);
+    if (!curPilot || !curPilot.alive) {
+      this.rotatePilot(ctx);
+    }
+
+    // 1. Steer reticle with smooth physical inertia (slower while charging/firing!)
     const pilotInput = inputs.get(this.pilotId);
-    this.overchargeTimer = Math.max(0, this.overchargeTimer - dt);
-
-    const beamSpeed = this.overchargeTimer > 0 ? 6.6 : 4.6;
-    if (pilotInput) {
-      this.beamX += pilotInput.moveX * beamSpeed * dt;
-      this.beamZ += pilotInput.moveZ * beamSpeed * dt;
-    }
-    const maxR = ctx.arena.halfExtent + 0.4;
-    this.beamX = Math.max(-maxR, Math.min(maxR, this.beamX));
-    this.beamZ = Math.max(-maxR, Math.min(maxR, this.beamZ));
-    ctx.modeData.beamX = this.beamX;
-    ctx.modeData.beamZ = this.beamZ;
-    ctx.modeData.beamOvercharged = this.overchargeTimer > 0;
-
-    const beamRadius = this.overchargeTimer > 0 ? 1.25 : 0.72;
-    if (this.beamMesh && this.impactRing) {
-      this.beamMesh.position.set(this.beamX, 5.8, this.beamZ);
-      this.beamMesh.scale.set(beamRadius * 1.4, 1, beamRadius * 1.4);
-      this.impactRing.position.set(this.beamX, 0.09, this.beamZ);
-      this.impactRing.scale.setScalar(beamRadius * 1.25);
+    let inX = pilotInput?.moveX ?? 0;
+    let inZ = pilotInput?.moveZ ?? 0;
+    const inMag = Math.hypot(inX, inZ);
+    if (inMag > 1) {
+      inX /= inMag;
+      inZ /= inMag;
     }
 
-    // Eliminate runners caught in the Death Laser (after 1.0s round start grace)
-    if (ctx.elapsed > 1.0) {
+    const maxSpeed =
+      this.beamState === 'aim' ? 4.1 : this.beamState === 'charge' ? 1.15 : 0.45;
+    const accel = this.beamState === 'aim' ? 9.5 : 5.0;
+    const drag = this.beamState === 'aim' ? 5.4 : this.beamState === 'charge' ? 7.2 : 9.5;
+
+    if (inMag > 0.08) {
+      this.beamVx += inX * accel * dt;
+      this.beamVz += inZ * accel * dt;
+    } else {
+      const spd = Math.hypot(this.beamVx, this.beamVz);
+      if (spd > 0.001) {
+        const drop = Math.min(spd, drag * dt);
+        this.beamVx -= (this.beamVx / spd) * drop;
+        this.beamVz -= (this.beamVz / spd) * drop;
+      }
+    }
+    const curSpd = Math.hypot(this.beamVx, this.beamVz);
+    if (curSpd > maxSpeed) {
+      this.beamVx = (this.beamVx / curSpd) * maxSpeed;
+      this.beamVz = (this.beamVz / curSpd) * maxSpeed;
+    }
+
+    this.beamX += this.beamVx * dt;
+    this.beamZ += this.beamVz * dt;
+    const maxR = ctx.arena.halfExtent + 0.35;
+    if (Math.abs(this.beamX) > maxR) {
+      this.beamX = Math.sign(this.beamX) * maxR;
+      this.beamVx *= -0.25;
+    }
+    if (Math.abs(this.beamZ) > maxR) {
+      this.beamZ = Math.sign(this.beamZ) * maxR;
+      this.beamVz *= -0.25;
+    }
+
+    // 2. State machine: aim (auto-fire bar) -> charge (0.45s warning) -> fire (0.38s blast) -> swap pilot!
+    if (this.beamState === 'aim') {
+      this.turnElapsed += dt;
+      this.aimTimer = Math.max(0, this.aimTimer - dt);
+      if (this.aimTimer <= 0) {
+        this.beginCharge(ctx);
+      }
+    } else if (this.beamState === 'charge') {
+      this.stateTimer -= dt;
+      this.chargeTickAccum += dt;
+      if (this.chargeTickAccum >= 0.14) {
+        this.chargeTickAccum = 0;
+        ctx.audio.playTick(true);
+      }
+      if (this.stateTimer <= 0) {
+        this.beamState = 'fire';
+        this.stateTimer = LC_FIRE_DURATION;
+        ctx.audio.playLaser();
+        ctx.addCameraTrauma(0.35);
+        ctx.entities.spawnShockwave(this.beamX, 0.12, this.beamZ, LC_BLAST_RADIUS * 1.55, 0xff2e63);
+      }
+    } else if (this.beamState === 'fire') {
+      this.stateTimer -= dt;
+      // Lethal Death Laser check (only during active blast!)
       for (const p of ctx.getAlivePlayers()) {
         if (p.id === this.pilotId) continue;
+        if (this.blinkGrace.has(p.id)) continue;
         const pos = p.getPosition();
         const dist = Math.hypot(pos.x - this.beamX, pos.z - this.beamZ);
-        if (dist <= beamRadius + 0.3) {
+        if (dist <= LC_BLAST_RADIUS + 0.25) {
           ctx.eliminatePlayer(p.id, this.pilotId, 'Death Laser');
         }
+      }
+      if (this.stateTimer <= 0) {
+        this.rotatePilot(ctx);
+      }
+    }
+
+    this.syncModeDataAndVisuals(ctx);
+  }
+
+  private beginCharge(ctx: RoundContext): void {
+    if (this.beamState !== 'aim') return;
+    this.beamState = 'charge';
+    this.stateTimer = LC_CHARGE_DURATION;
+    this.chargeTickAccum = 0;
+    ctx.audio.playTick(true);
+  }
+
+  private rotatePilot(ctx: RoundContext): void {
+    const alive = [...ctx.getAlivePlayers()].sort((a, b) => a.id - b.id);
+    this.beamState = 'aim';
+    this.aimTimer = LC_AUTO_FIRE_SECONDS;
+    this.turnElapsed = 0;
+    this.stateTimer = 0;
+    this.beamVx = 0;
+    this.beamVz = 0;
+
+    if (alive.length <= 1) {
+      return;
+    }
+
+    // Demote outgoing pilot safely back onto the arena floor
+    const prevPilot = ctx.getPlayer(this.pilotId);
+    const nextPilot = alive.find((p) => p.id > this.pilotId) ?? alive[0];
+    if (nextPilot.id === this.pilotId) return;
+
+    if (prevPilot && prevPilot.alive) {
+      prevPilot.movementLocked = false;
+      prevPilot.role = 'runner';
+      prevPilot.setOverheadTag('RUNNER');
+      prevPilot.actionCooldown = 0;
+      const drop = this.pickSafeDropPosition(ctx, prevPilot.id);
+      prevPilot.setPosition(drop.x, drop.y, drop.z);
+      prevPilot.setVelocity(0, 0, 0);
+      this.blinkGrace.set(prevPilot.id, 0.65);
+      ctx.entities.spawnShockwave(drop.x, Math.max(0.12, drop.y - 0.35), drop.z, 1.3, 0x00f5d4);
+    }
+
+    // Promote next alive player onto the overhead turret perch
+    const np = nextPilot.getPosition();
+    if (ctx.arena.isOverSolidFloor(np.x, np.z)) {
+      this.savedGroundPos.set(nextPilot.id, { x: np.x, y: np.y, z: np.z });
+    }
+    this.pilotId = nextPilot.id;
+    nextPilot.role = 'pilot';
+    nextPilot.movementLocked = true;
+    nextPilot.setPosition(0, 6.4, -7.8);
+    nextPilot.setVelocity(0, 0, 0);
+    nextPilot.setOverheadTag('PILOT');
+    nextPilot.actionCooldown = 0;
+    ctx.setModeStatus(`PILOT: ${nextPilot.name}`);
+  }
+
+  private pickSafeDropPosition(ctx: RoundContext, playerId: PlayerId): { x: number; y: number; z: number } {
+    const saved = this.savedGroundPos.get(playerId);
+    if (saved) {
+      const gy = ctx.arena.getSafeGroundHeightAt(saved.x, saved.z);
+      const farFromBeam = Math.hypot(saved.x - this.beamX, saved.z - this.beamZ) >= 2.2;
+      if (gy > -20 && farFromBeam) {
+        return { x: saved.x, y: Math.max(saved.y, gy + 0.68), z: saved.z };
+      }
+    }
+    let best = { x: 0, y: 1.4, z: 0 };
+    let bestDist = -1;
+    for (const sp of ctx.arena.spawnPoints) {
+      const gy = ctx.arena.getSafeGroundHeightAt(sp.x, sp.z);
+      if (gy <= -20) continue;
+      const d = Math.hypot(sp.x - this.beamX, sp.z - this.beamZ);
+      if (d > bestDist) {
+        bestDist = d;
+        best = { x: sp.x, y: Math.max(sp.y, gy + 0.68), z: sp.z };
+      }
+    }
+    return best;
+  }
+
+  private syncModeDataAndVisuals(ctx: RoundContext): void {
+    const aimRatio = Math.max(0, Math.min(1, 1 - this.aimTimer / LC_AUTO_FIRE_SECONDS));
+    const chargeRatio = Math.max(0, Math.min(1, 1 - this.stateTimer / LC_CHARGE_DURATION));
+    const progress =
+      this.beamState === 'aim' ? aimRatio : this.beamState === 'charge' ? 1 : 1;
+
+    ctx.modeData.beamX = this.beamX;
+    ctx.modeData.beamZ = this.beamZ;
+    ctx.modeData.beamState = this.beamState;
+    ctx.modeData.beamProgress = this.beamState === 'aim' ? aimRatio : chargeRatio;
+    ctx.modeData.beamOvercharged = this.beamState === 'fire';
+
+    // Visible auto-fire countdown bar in HUD (synced automatically to remote clients!)
+    ctx.hud.modeProgress = {
+      ratio: progress,
+      color:
+        this.beamState === 'fire'
+          ? '#FF2E63'
+          : this.beamState === 'charge'
+            ? '#FF5400'
+            : aimRatio > 0.72
+              ? '#FF8C1A'
+              : '#FFD43B',
+      urgent: this.beamState !== 'aim' || aimRatio > 0.78,
+    };
+
+    if (this.beamMesh && this.impactRing && this.chargeDisc) {
+      const beamMat = this.beamMesh.material as THREE.MeshBasicMaterial;
+      const ringMat = this.impactRing.material as THREE.MeshBasicMaterial;
+      const discMat = this.chargeDisc.material as THREE.MeshBasicMaterial;
+
+      this.beamMesh.position.set(this.beamX, 5.8, this.beamZ);
+      this.impactRing.position.set(this.beamX, 0.09, this.beamZ);
+      this.chargeDisc.position.set(this.beamX, 0.075, this.beamZ);
+
+      if (this.beamState === 'aim') {
+        this.beamMesh.scale.set(0.16, 1, 0.16);
+        beamMat.color.setHex(0xffd43b);
+        beamMat.opacity = 0.18 + aimRatio * 0.14;
+        ringMat.color.setHex(aimRatio > 0.75 ? 0xff8c1a : 0xffbe0b);
+        this.impactRing.scale.setScalar(1);
+        discMat.color.setHex(aimRatio > 0.75 ? 0xff8c1a : 0xffd43b);
+        discMat.opacity = 0.22 + aimRatio * 0.24;
+        this.chargeDisc.scale.setScalar(0.1 + aimRatio * 0.84);
+      } else if (this.beamState === 'charge') {
+        const pulse = 0.5 + 0.5 * Math.sin(ctx.elapsed * 42);
+        this.beamMesh.scale.set(0.32 + chargeRatio * 0.28, 1, 0.32 + chargeRatio * 0.28);
+        beamMat.color.setHex(pulse > 0.5 ? 0xff5400 : 0xffd43b);
+        beamMat.opacity = 0.45 + chargeRatio * 0.3;
+        ringMat.color.setHex(pulse > 0.5 ? 0xff2e63 : 0xffd43b);
+        this.impactRing.scale.setScalar(1 + pulse * 0.05);
+        discMat.color.setHex(0xff5400);
+        discMat.opacity = 0.52 + pulse * 0.24;
+        this.chargeDisc.scale.setScalar(0.94 + chargeRatio * 0.06);
+      } else {
+        const blastScale = LC_BLAST_RADIUS / 0.48;
+        this.beamMesh.scale.set(blastScale, 1, blastScale);
+        beamMat.color.setHex(0xff2e63);
+        beamMat.opacity = 0.92;
+        ringMat.color.setHex(0xff2e63);
+        this.impactRing.scale.setScalar(1.06);
+        discMat.color.setHex(0xff2e63);
+        discMat.opacity = 0.82;
+        this.chargeDisc.scale.setScalar(1.0);
       }
     }
   }
 
   public onPlayerAction(ctx: RoundContext, player: PlayerRuntimeView): boolean {
-    if (player.id !== this.pilotId) return false;
-    this.overchargeTimer = 1.8;
-    ctx.audio.playLaser();
-    ctx.addCameraTrauma(0.32);
-    ctx.setModeStatus('OVERCHARGE!');
+    if (player.id === this.pilotId) {
+      // Pilot can trigger the 0.45s lock-on charge early once turn grace passes
+      if (this.beamState !== 'aim' || this.turnElapsed < LC_EARLY_FIRE_LOCK) {
+        return false;
+      }
+      this.beginCharge(ctx);
+      return true;
+    }
+
+    // Runner defensive Blink (pure instant teleport, zero dash velocity, safe against void!)
+    const pos = player.getPosition();
+    const yaw = player.getFacingYaw();
+    const dx = Math.sin(yaw);
+    const dz = Math.cos(yaw);
+    let targetX = pos.x;
+    let targetZ = pos.z;
+    for (const dist of [2.6, 2.0, 1.4, 0.8]) {
+      const cx = pos.x + dx * dist;
+      const cz = pos.z + dz * dist;
+      if (ctx.arena.isOverSolidFloor(cx, cz)) {
+        targetX = cx;
+        targetZ = cz;
+        break;
+      }
+    }
+    const groundY = ctx.arena.getSafeGroundHeightAt(targetX, targetZ);
+    const targetY = Math.max(pos.y + 0.1, groundY > -20 ? groundY + 0.62 : pos.y + 0.1);
+    ctx.entities.spawnShockwave(pos.x, pos.y, pos.z, 1.15, 0x00f5d4);
+    player.setPosition(targetX, targetY, targetZ);
+    ctx.entities.spawnShockwave(targetX, targetY, targetZ, 1.35, 0xff2e93);
+    this.blinkGrace.set(player.id, 0.28);
+    ctx.audio.playBlink();
     return true;
   }
 
   public checkRoundEnd(ctx: RoundContext): ModeEndCheck {
-    const runners = ctx.getAlivePlayers().filter((p) => p.id !== this.pilotId);
-    if (runners.length === 0) {
-      const pilot = ctx.getPlayer(this.pilotId);
+    const alive = ctx.getAlivePlayers();
+    if (ctx.players.length > 1 && alive.length <= 1) {
       return {
         ended: true,
-        reason: `${pilot?.name ?? 'Pilot'} zapped all runners!`,
-        explicitWinnerIds: [this.pilotId],
+        reason: alive.length === 1 ? `${alive[0].name} survived the Death Laser!` : 'Everyone was zapped!',
+        explicitWinnerIds: alive.length === 1 ? [alive[0].id] : [],
       };
     }
     if (ctx.timeRemaining <= 0) {
       return {
         ended: true,
-        reason: 'Runners survived the Death Laser!',
-        explicitWinnerIds: runners.map((r) => r.id),
+        reason: 'Survivors outlasted the Death Laser!',
+        explicitWinnerIds: alive.map((p) => p.id),
       };
     }
     return { ended: false, reason: '' };
   }
 
   public dispose(ctx: RoundContext): void {
+    ctx.hud.modeProgress = null;
     if (this.turretGroup) {
       ctx.scene.remove(this.turretGroup);
       this.turretGroup.traverse((o) => {
@@ -159,17 +434,25 @@ export class LaserCommanderMode extends BaseGameMode {
         }
       });
       this.turretGroup = null;
+      this.beamMesh = null;
+      this.impactRing = null;
+      this.chargeDisc = null;
     }
   }
 }
 
 // 10. Laser Disco [Action: BLINK]
+const DISCO_BEAM_HEIGHTS = [0.55, 1.32, 2.08, 2.85] as const;
+const DISCO_TOP_BEAM_Y = 2.85;
+
 export class LaserDiscoMode extends BaseGameMode {
   public readonly meta: ModeMetadata = {
     id: 'laser_disco',
     name: 'Laser Disco',
-    description: 'Jump over accelerating spinning 3D laser beams or Blink right through them!',
-    rulesSummary: 'Jump or use short-range teleport Blink (Action) to dodge sweeping lasers.',
+    description:
+      'Double-jump or leap from high ground over tall spinning 3D laser walls — or Blink right through them!',
+    rulesSummary:
+      'Tall multi-tier laser beams sweep even elevated hills! Double-jump, jump off high ground, or Blink (Action) through.',
     actionSpec: { label: 'BLINK', cooldown: 2.0, description: 'Short-range teleport blink through lasers' },
     showStandings: false,
     gridType: 'none',
@@ -187,52 +470,82 @@ export class LaserDiscoMode extends BaseGameMode {
     this.angle = 0;
     this.blinkGrace.clear();
     ctx.modeData.discoAngle = 0;
+    ctx.modeData.discoSpeed = 0.65;
 
     this.discoGroup = new THREE.Group();
     const hub = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.6, 0.75, 1.2, 16),
-      new THREE.MeshStandardMaterial({ color: 0x22263a, emissive: 0xff2e93, emissiveIntensity: 0.4 })
+      new THREE.CylinderGeometry(0.55, 0.78, 3.25, 16),
+      new THREE.MeshStandardMaterial({ color: 0x22263a, emissive: 0xff2e93, emissiveIntensity: 0.42 })
     );
-    hub.position.y = 0.6;
+    hub.position.y = 1.62;
     this.discoGroup.add(hub);
 
-    // 2 perpendicular sweeping laser beams at knee/waist height (y = 0.55)
+    // 4 stacked perpendicular laser tiers (y = 0.55 .. 2.85) + translucent neon energy curtain
+    // so standing on hills is NEVER safe — players must double-jump, jump off hills, or Blink!
     const beamLen = ctx.arena.halfExtent * 2.26;
-    const beamMat = new THREE.MeshBasicMaterial({ color: 0xff1e7a });
-    const beam1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, beamLen, 10), beamMat);
-    beam1.rotation.z = Math.PI / 2;
-    beam1.position.y = 0.52;
-    const beam2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, beamLen, 10), beamMat);
-    beam2.rotation.x = Math.PI / 2;
-    beam2.position.y = 0.52;
-    this.discoGroup.add(beam1, beam2);
+    const beamMatPrimary = new THREE.MeshBasicMaterial({ color: 0xff1e7a });
+    const beamMatAccent = new THREE.MeshBasicMaterial({ color: 0xff5cf4 });
+    const curtainMat = new THREE.MeshBasicMaterial({
+      color: 0xff1e7a,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const curtainH = DISCO_TOP_BEAM_Y - DISCO_BEAM_HEIGHTS[0];
+    const curtainMidY = (DISCO_TOP_BEAM_Y + DISCO_BEAM_HEIGHTS[0]) * 0.5;
+    const c1 = new THREE.Mesh(new THREE.PlaneGeometry(beamLen, curtainH), curtainMat);
+    c1.position.y = curtainMidY;
+    const c2 = new THREE.Mesh(new THREE.PlaneGeometry(beamLen, curtainH), curtainMat);
+    c2.rotation.y = Math.PI / 2;
+    c2.position.y = curtainMidY;
+    this.discoGroup.add(c1, c2);
+
+    DISCO_BEAM_HEIGHTS.forEach((by, idx) => {
+      const mat = idx % 2 === 0 ? beamMatPrimary : beamMatAccent;
+      const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, beamLen, 10), mat);
+      b1.rotation.z = Math.PI / 2;
+      b1.position.y = by;
+      const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, beamLen, 10), mat);
+      b2.rotation.x = Math.PI / 2;
+      b2.position.y = by;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 8, 18), mat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = by;
+      this.discoGroup!.add(b1, b2, ring);
+    });
 
     ctx.scene.add(this.discoGroup);
     ctx.setModeStatus(null);
   }
 
   public onFixedUpdate(ctx: RoundContext, dt: number): void {
-    const angularSpeed = 0.72 + Math.min(2.1, ctx.elapsed * 0.055);
+    const angularSpeed = 0.65 + Math.min(1.85, ctx.elapsed * 0.048);
     this.angle += angularSpeed * dt;
     ctx.modeData.discoAngle = this.angle;
+    ctx.modeData.discoSpeed = angularSpeed;
     if (this.discoGroup) {
       this.discoGroup.rotation.y = this.angle;
     }
 
-    for (const [pid, t] of this.blinkGrace) {
+    for (const [pid, t] of [...this.blinkGrace.entries()]) {
       if (t - dt <= 0) this.blinkGrace.delete(pid);
       else this.blinkGrace.set(pid, t - dt);
     }
 
-    if (ctx.elapsed < 1.2) return;
+    if (ctx.elapsed < 1.5) return;
 
-    const c = Math.cos(-this.angle);
-    const s = Math.sin(-this.angle);
+    // Exact inverse of Three.js rotation.y = +angle (world -> disco local frame)
+    const c = Math.cos(this.angle);
+    const s = Math.sin(this.angle);
     for (const p of ctx.getAlivePlayers()) {
       if (this.blinkGrace.has(p.id)) continue;
       const pos = p.getPosition();
-      // Players who jumped cleanly over y = 0.52 are safe!
-      if (pos.y > 1.28) continue;
+      // Must clear the top beam (y = 2.85) with feet -> requires Double Jump, jumping off high ground, or Blink!
+      const feetY = pos.y - 0.45 * p.scaleMultiplier;
+      const headY = pos.y + 0.45 * p.scaleMultiplier;
+      if (feetY > DISCO_TOP_BEAM_Y || headY < 0.25) continue;
       const lx = pos.x * c - pos.z * s;
       const lz = pos.x * s + pos.z * c;
       const beamHalf = ctx.arena.halfExtent * 1.13;
@@ -245,16 +558,28 @@ export class LaserDiscoMode extends BaseGameMode {
   }
 
   public onPlayerAction(ctx: RoundContext, player: PlayerRuntimeView): boolean {
-    // Pure teleport Blink (instant position warp, zero dash velocity!)
+    // Pure teleport Blink (instant position warp, zero dash velocity, safe against void!)
     const pos = player.getPosition();
     const yaw = player.getFacingYaw();
-    const blinkDist = 2.6;
-    const nx = pos.x + Math.sin(yaw) * blinkDist;
-    const nz = pos.z + Math.cos(yaw) * blinkDist;
+    const dx = Math.sin(yaw);
+    const dz = Math.cos(yaw);
+    let nx = pos.x;
+    let nz = pos.z;
+    for (const dist of [2.6, 2.0, 1.4, 0.8]) {
+      const cx = pos.x + dx * dist;
+      const cz = pos.z + dz * dist;
+      if (ctx.arena.isOverSolidFloor(cx, cz)) {
+        nx = cx;
+        nz = cz;
+        break;
+      }
+    }
+    const groundY = ctx.arena.getSafeGroundHeightAt(nx, nz);
+    const ny = Math.max(pos.y + 0.12, groundY > -20 ? groundY + 0.62 : pos.y + 0.12);
     ctx.entities.spawnShockwave(pos.x, pos.y, pos.z, 1.2, 0x00f5d4);
-    player.setPosition(nx, pos.y + 0.12, nz);
-    ctx.entities.spawnShockwave(nx, pos.y, nz, 1.4, 0xff2e93);
-    this.blinkGrace.set(player.id, 0.22);
+    player.setPosition(nx, ny, nz);
+    ctx.entities.spawnShockwave(nx, ny, nz, 1.4, 0xff2e93);
+    this.blinkGrace.set(player.id, 0.28);
     ctx.audio.playBlink();
     return true;
   }
@@ -323,14 +648,14 @@ export class MeteorShowerMode extends BaseGameMode {
   }
 }
 
-// 12. Floor is Lava [Action: HIGH LEAP]
+// 12. Floor is Lava [Action: SHOVE]
 export class FloorIsLavaMode extends BaseGameMode {
   public readonly meta: ModeMetadata = {
     id: 'floor_is_lava',
     name: 'Floor is Lava',
-    description: 'Climb elevated ledges and crates or trigger High Leap before the floor turns to molten lava!',
-    rulesSummary: 'Get off the ground (y > 0.35m) whenever LAVA! erupts. Action gives a huge vertical High Leap.',
-    actionSpec: { label: 'HIGH LEAP', cooldown: 2.2, description: 'Super vertical leap onto high ledges' },
+    description: 'Climb elevated ledges and crates before the floor turns to lava — press Action to shove rivals off!',
+    rulesSummary: 'Get off the ground (y > 0.35m) whenever LAVA! erupts. Press Action to shove rivals into the lava!',
+    actionSpec: { label: 'SHOVE', cooldown: 1.8, description: 'Shove nearby rivals off ledges into the lava' },
     showStandings: false,
     gridType: 'none',
     allowRespawn: false,
@@ -397,10 +722,46 @@ export class FloorIsLavaMode extends BaseGameMode {
   }
 
   public onPlayerAction(ctx: RoundContext, player: PlayerRuntimeView): boolean {
-    const vel = player.getVelocity();
-    player.setVelocity(vel.x, 15.6, vel.z);
-    player.triggerSquash(-0.34);
-    ctx.audio.playBounce();
+    const pos = player.getPosition();
+    const yaw = player.getFacingYaw();
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+
+    // Directional shove blast in front of the player (zero self-dash, pure knockback on rivals!)
+    ctx.entities.spawnShockwave(pos.x + fwdX * 0.75, pos.y, pos.z + fwdZ * 0.75, 2.35, 0xff9f1c);
+    player.triggerSquash(0.24);
+
+    let hitAnyone = false;
+    for (const other of ctx.getAlivePlayers()) {
+      if (other.id === player.id || other.movementLocked || ctx.areTeammates(player.id, other.id)) continue;
+      const op = other.getPosition();
+      if (Math.abs(op.y - pos.y) > 1.65) continue;
+      const dx = op.x - pos.x;
+      const dz = op.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= 2.9) continue;
+
+      const awayX = d > 0.01 ? dx / d : fwdX;
+      const awayZ = d > 0.01 ? dz / d : fwdZ;
+      const dot = awayX * fwdX + awayZ * fwdZ;
+      if (d < 1.25 || dot > 0.15) {
+        let dirX = fwdX * 0.6 + awayX * 0.4;
+        let dirZ = fwdZ * 0.6 + awayZ * 0.4;
+        const dirLen = Math.hypot(dirX, dirZ) || 1;
+        dirX /= dirLen;
+        dirZ /= dirLen;
+        const strength = (1 - d / 2.9) * 5.5 + 7.5;
+        other.addKnockback(dirX * strength, 3.8, dirZ * strength);
+        hitAnyone = true;
+      }
+    }
+
+    if (hitAnyone) {
+      ctx.audio.playStomp();
+      ctx.addCameraTrauma(0.26);
+    } else {
+      ctx.audio.playBump();
+    }
     return true;
   }
 
@@ -534,13 +895,13 @@ export class RedLightGreenLightMode extends BaseGameMode {
 }
 
 // 14. Falling Blocks [Move+Jump]
-const TETRIS_COLORS = [0x00f5d4, 0xffbe0b, 0x9b5de5, 0xff4757, 0x2ed573, 0x1e90ff];
+const BLOCK_COLORS = [0x00f5d4, 0xffbe0b, 0x9b5de5, 0xff4757, 0x2ed573, 0x1e90ff];
 
 export class FallingBlocksMode extends BaseGameMode {
   public readonly meta: ModeMetadata = {
     id: 'falling_blocks',
     name: 'Falling Blocks',
-    description: 'Giant colorful Tetris blocks slam from the sky and stay as climbable obstacles!',
+    description: 'Giant colorful arcade blocks slam from the sky and stay as climbable obstacles!',
     rulesSummary: 'Dodge the falling block shadows so you aren’t crushed, then climb them!',
     actionSpec: null,
     showStandings: false,
@@ -572,7 +933,7 @@ export class FallingBlocksMode extends BaseGameMode {
         [2.0, 1.8, 2.0],
       ];
       const [w, h, d] = shapes[Math.floor(Math.random() * shapes.length)];
-      const col = TETRIS_COLORS[Math.floor(Math.random() * TETRIS_COLORS.length)];
+      const col = BLOCK_COLORS[Math.floor(Math.random() * BLOCK_COLORS.length)];
       ctx.entities.spawnFallingBlock(x, z, w, h, d, col);
     }
   }

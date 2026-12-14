@@ -9,7 +9,7 @@ export const ALL_CHAOS_CARDS: readonly ChaosCardDefinition[] = [
     {
       id: 'move_or_die',
       number: 1,
-      name: 'Move or Die',
+      name: "Don't Stop!",
       category: 'RULE',
       description: 'Stop moving for more than 1.5 seconds and you shatter! Keep those feet moving.',
       conflictTags: ['#rule_move'],
@@ -20,7 +20,7 @@ export const ALL_CHAOS_CARDS: readonly ChaosCardDefinition[] = [
         for (const p of ctx.getAlivePlayers()) {
           if (p.movementLocked) continue; // Protect turret pilot!
           if (p.standingStillTime > 1.55) {
-            ctx.eliminatePlayer(p.id, null, 'Stopped Moving (Move or Die)');
+            ctx.eliminatePlayer(p.id, null, "Stopped Moving (Don't Stop!)");
           }
         }
       },
@@ -305,9 +305,9 @@ export const ALL_CHAOS_CARDS: readonly ChaosCardDefinition[] = [
     {
       id: 'slow_mo_matrix',
       number: 16,
-      name: 'Slow-Mo Matrix',
+      name: 'Slow-Mo Time',
       category: 'PHYSICS',
-      description: 'Bullet-time physics! Everything flows at 0.72× cinematic speed.',
+      description: 'Cinematic slow motion! Everything flows at 0.72× speed.',
       conflictTags: ['#time'],
     },
     {
@@ -385,9 +385,9 @@ export const ALL_CHAOS_CARDS: readonly ChaosCardDefinition[] = [
     {
       id: 'flappy_chaos',
       number: 20,
-      name: 'Flappy Chaos',
+      name: 'Infinite Jumps',
       category: 'MOVEMENT',
-      description: 'Unlimited mid-air flutter jumps! Flap across the sky to survive.',
+      description: 'Unlimited mid-air jumps! Keep hopping across the sky to survive.',
       conflictTags: ['#jump'],
     },
     {
@@ -867,7 +867,7 @@ export const ALL_CHAOS_CARDS: readonly ChaosCardDefinition[] = [
       number: 38,
       name: 'Stealth Sprint',
       category: 'VISUAL',
-      description: 'Moving fast turns players ghostly invisible! Watch their contact shadows.',
+      description: 'Moving fast turns players invisible (body, eyes & hat), leaving only their ground shadow!',
       conflictTags: ['#stealth'],
     },
     {
@@ -883,7 +883,7 @@ export const ALL_CHAOS_CARDS: readonly ChaosCardDefinition[] = [
       number: 39,
       name: 'Camo Freeze',
       category: 'VISUAL',
-      description: 'Standing still turns players invisible! Ambush rivals out of thin air.',
+      description: 'Stand still briefly to vanish completely — body, eyes, hat, and shadow!',
       conflictTags: ['#stealth'],
     },
     {

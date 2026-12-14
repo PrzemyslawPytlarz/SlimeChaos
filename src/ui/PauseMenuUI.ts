@@ -1,4 +1,5 @@
 import { AudioManager } from '../core/AudioManager';
+import { MusicManager } from '../core/MusicManager';
 import { getLanguage, setLanguage, SUPPORTED_LANGUAGES, t } from '../core/i18n';
 import {
   BindingProfileId,
@@ -12,6 +13,7 @@ import { InputProvider } from '../player/InputProvider';
 
 export interface PauseMenuContext {
   canReturnToLobby: boolean;
+  canReturnToCodex?: boolean;
   isRemoteClient: boolean;
   isMainMenu: boolean;
 }
@@ -19,6 +21,7 @@ export interface PauseMenuContext {
 export interface PauseMenuCallbacks {
   getContext: () => PauseMenuContext;
   onReturnToLobby: () => void;
+  onReturnToCodex?: () => void;
   onGoToMainMenu: () => void;
   onOpenChange: (open: boolean) => void;
 }
@@ -60,7 +63,8 @@ export class PauseMenuUI {
     private readonly root: HTMLElement,
     private readonly audio: AudioManager,
     private readonly inputProvider: InputProvider,
-    private readonly callbacks: PauseMenuCallbacks
+    private readonly callbacks: PauseMenuCallbacks,
+    private readonly music?: MusicManager
   ) {}
 
   public isOpen(): boolean {
@@ -274,9 +278,11 @@ export class PauseMenuUI {
               <button class="btn btn-lg btn-green" data-pause-resume>${t('pause.resume')}</button>
               <button class="btn btn-md btn-cyan" data-pause-settings>${t('pause.settings')}</button>
               ${
-                ctx.canReturnToLobby
-                  ? `<button class="btn btn-md btn-gold" data-pause-lobby>${t('pause.returnLobby')}</button>`
-                  : ''
+                ctx.canReturnToCodex
+                  ? `<button class="btn btn-md btn-gold" data-pause-codex>${t('hud.backToCodex')}</button>`
+                  : ctx.canReturnToLobby
+                    ? `<button class="btn btn-md btn-gold" data-pause-lobby>${t('pause.returnLobby')}</button>`
+                    : ''
               }
               <button class="btn btn-md btn-coral" data-pause-exit>
                 ${ctx.isRemoteClient ? t('pause.leaveRoom') : t('pause.mainMenu')}
@@ -303,6 +309,11 @@ export class PauseMenuUI {
         this.view = 'settings';
         this.render();
       });
+      this.root.querySelector('[data-pause-codex]')?.addEventListener('click', () => {
+        this.audio.playUiClick();
+        this.close();
+        this.callbacks.onReturnToCodex?.();
+      });
       this.root.querySelector('[data-pause-lobby]')?.addEventListener('click', () => {
         this.audio.playUiClick();
         this.confirmTarget = 'lobby';
@@ -319,6 +330,7 @@ export class PauseMenuUI {
     // Settings view
     const muted = this.audio.isMuted();
     const volPct = Math.round(this.audio.getVolume() * 100);
+    const musicVolPct = this.music ? Math.round(this.music.getVolume() * 100) : 45;
     const currentLang = getLanguage();
     const bindings = inputBindings.get();
     const padCount = this.inputProvider.getConnectedGamepadCount();
@@ -344,18 +356,46 @@ export class PauseMenuUI {
             <span class="settings-row-label">${t('settings.volumeLabel')}</span>
             <span class="settings-vol-badge" data-vol-label>${volPct}%</span>
           </div>
-          <input
-            type="range"
-            class="arcade-range"
-            min="0"
-            max="100"
-            step="5"
-            value="${volPct}"
-            style="--slider-pct:${volPct}%;"
-            data-set-volume
-            ${muted ? 'disabled' : ''}
-          />
+          <div class="slider-track-shell is-orange ${muted ? 'is-disabled' : ''}" style="--slider-pct:${volPct}%;">
+            <div class="slider-track-rail"><div class="slider-track-fill"></div></div>
+            <input
+              type="range"
+              class="arcade-range"
+              min="0"
+              max="100"
+              step="5"
+              value="${volPct}"
+              data-set-volume
+              ${muted ? 'disabled' : ''}
+            />
+          </div>
         </div>
+
+        ${
+          this.music
+            ? `
+              <div class="settings-slider-row">
+                <div class="settings-slider-top">
+                  <span class="settings-row-label">${t('settings.musicVolumeLabel')}</span>
+                  <span class="settings-vol-badge" data-music-vol-label>${musicVolPct}%</span>
+                </div>
+                <div class="slider-track-shell is-cyan ${muted ? 'is-disabled' : ''}" style="--slider-pct:${musicVolPct}%;">
+                  <div class="slider-track-rail"><div class="slider-track-fill"></div></div>
+                  <input
+                    type="range"
+                    class="arcade-range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value="${musicVolPct}"
+                    data-set-music-volume
+                    ${muted ? 'disabled' : ''}
+                  />
+                </div>
+              </div>
+            `
+            : ''
+        }
       </div>
 
       <div class="settings-section">
@@ -532,12 +572,21 @@ export class PauseMenuUI {
     const volLabel = this.root.querySelector<HTMLElement>('[data-vol-label]');
     volSlider?.addEventListener('input', () => {
       const pct = Number(volSlider.value);
-      volSlider.style.setProperty('--slider-pct', `${pct}%`);
+      volSlider.closest<HTMLElement>('.slider-track-shell')?.style.setProperty('--slider-pct', `${pct}%`);
       this.audio.setVolume(pct / 100);
       if (volLabel) volLabel.textContent = `${pct}%`;
     });
     volSlider?.addEventListener('change', () => {
       this.audio.playUiClick();
+    });
+
+    const musicSlider = this.root.querySelector<HTMLInputElement>('[data-set-music-volume]');
+    const musicLabel = this.root.querySelector<HTMLElement>('[data-music-vol-label]');
+    musicSlider?.addEventListener('input', () => {
+      const pct = Number(musicSlider.value);
+      musicSlider.closest<HTMLElement>('.slider-track-shell')?.style.setProperty('--slider-pct', `${pct}%`);
+      this.music?.setVolume(pct / 100);
+      if (musicLabel) musicLabel.textContent = `${pct}%`;
     });
 
     // Language picker

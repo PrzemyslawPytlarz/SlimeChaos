@@ -53,9 +53,9 @@ export class CrumbleChaosMode extends BaseGameMode {
         ctx.arena.crumbleTile(tile.index);
       }
     }
-    // Slight radial nudge to nearby rivals
+    // Slight radial nudge to nearby rivals (no friendly-fire)
     for (const other of ctx.getAlivePlayers()) {
-      if (other.id === player.id) continue;
+      if (other.id === player.id || ctx.areTeammates(player.id, other.id)) continue;
       const op = other.getPosition();
       const dx = op.x - pos.x;
       const dz = op.z - pos.z;
@@ -220,6 +220,9 @@ export class CrownHoarderMode extends BaseGameMode {
   }
 
   public getStandings(ctx: RoundContext): StandingsEntry[] {
+    if (ctx.isTeamRound) {
+      return this.buildTeamStandings(ctx, (sum) => `${Math.floor(sum)} pts`, 50);
+    }
     const target = Math.max(50, ...ctx.players.map((p) => p.score));
     return [...ctx.players]
       .sort((a, b) => b.score - a.score)
@@ -341,6 +344,9 @@ export class GoldRushMode extends BaseGameMode {
   }
 
   public getStandings(ctx: RoundContext): StandingsEntry[] {
+    if (ctx.isTeamRound) {
+      return this.buildTeamStandings(ctx, (sum) => `${Math.floor(sum)} coins`, 10);
+    }
     const maxScore = Math.max(10, ...ctx.players.map((p) => p.score));
     return [...ctx.players]
       .sort((a, b) => b.score - a.score)
@@ -473,7 +479,7 @@ export class HillKingMode extends BaseGameMode {
     player.triggerSquash(0.32);
 
     for (const other of ctx.getAlivePlayers()) {
-      if (other.id === player.id) continue;
+      if (other.id === player.id || ctx.areTeammates(player.id, other.id)) continue;
       const op = other.getPosition();
       const dx = op.x - pos.x;
       const dz = op.z - pos.z;
@@ -486,6 +492,9 @@ export class HillKingMode extends BaseGameMode {
   }
 
   public getStandings(ctx: RoundContext): StandingsEntry[] {
+    if (ctx.isTeamRound) {
+      return this.buildTeamStandings(ctx, (sum) => `${Math.floor(sum)} pts`, 50);
+    }
     const maxScore = Math.max(50, ...ctx.players.map((p) => p.score));
     return [...ctx.players]
       .sort((a, b) => b.score - a.score)
@@ -546,7 +555,9 @@ export class PaintWarMode extends BaseGameMode {
       const pos = p.getPosition();
       const tile = ctx.arena.getTileAt(pos.x, pos.z);
       if (tile && tile.ownerId !== p.id) {
-        ctx.arena.paintTile(tile.index, p.id, p.colorHex);
+        const paintHex =
+          ctx.isTeamRound && p.teamId !== null ? ctx.getTeamColorHex(p.teamId) : p.colorHex;
+        ctx.arena.paintTile(tile.index, p.id, paintHex);
       }
     }
     this.recomputeCounts(ctx);
@@ -570,12 +581,14 @@ export class PaintWarMode extends BaseGameMode {
     const center = ctx.arena.getTileAt(pos.x, pos.z);
     if (!center) return false;
 
+    const paintHex =
+      ctx.isTeamRound && player.teamId !== null ? ctx.getTeamColorHex(player.teamId) : player.colorHex;
     for (const tile of ctx.arena.getGridTiles()) {
       if (Math.abs(tile.row - center.row) <= 1 && Math.abs(tile.col - center.col) <= 1) {
-        ctx.arena.paintTile(tile.index, player.id, player.colorHex);
+        ctx.arena.paintTile(tile.index, player.id, paintHex);
       }
     }
-    ctx.entities.spawnShockwave(pos.x, 0.14, pos.z, 3.2, player.colorHex);
+    ctx.entities.spawnShockwave(pos.x, 0.14, pos.z, 3.2, paintHex);
     ctx.audio.playSplash();
     player.triggerSquash(0.28);
     this.recomputeCounts(ctx);
@@ -584,6 +597,9 @@ export class PaintWarMode extends BaseGameMode {
 
   public getStandings(ctx: RoundContext): StandingsEntry[] {
     const totalTiles = Math.max(1, ctx.arena.getGridTiles().length);
+    if (ctx.isTeamRound) {
+      return this.buildTeamStandings(ctx, (sum) => `${Math.round(sum)}/${totalTiles}`, totalTiles);
+    }
     return [...ctx.players]
       .sort((a, b) => b.score - a.score)
       .map((p) => ({

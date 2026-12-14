@@ -1,5 +1,6 @@
 import { CodexPreferences } from '../core/CodexPreferences';
 import { PlayerId } from '../core/types';
+import { decodeModeVote, encodeModeVote } from './TeamAssignment';
 
 export const VOTES_PER_PLAYER = 3;
 
@@ -54,19 +55,24 @@ export class ModeVotePool {
   }
 
   /**
-   * Submits a single mode pick for `playerId`. Strictly enforces `codex` liked pool.
-   * Duplicates are explicitly allowed!
+   * Submits a single mode pick for `playerId` (either FFA `modeId` or Team `modeId:team`).
+   * Strictly enforces `codex` liked pool and team eligibility. Duplicates are allowed!
    */
   public submitPick(
     playerId: PlayerId,
-    modeId: string,
+    rawVoteEntry: string,
     codex: CodexPreferences,
-    allModeIds: readonly string[]
+    allModeIds: readonly string[],
+    teamEligibleModeIds?: readonly string[]
   ): boolean {
     if (this.finalized) return false;
     const list = this.submissions.get(playerId);
     if (!list || list.length >= VOTES_PER_PLAYER) return false;
+    const { modeId, isTeam } = decodeModeVote(rawVoteEntry);
     if (!allModeIds.includes(modeId)) return false;
+    if (isTeam && (!teamEligibleModeIds || !teamEligibleModeIds.includes(modeId))) {
+      return false;
+    }
 
     // Enforce strict personal Codex liked pool (unless player cleared every single mode)
     const liked = codex.getLikedIds(playerId, 'modes', allModeIds);
@@ -74,7 +80,7 @@ export class ModeVotePool {
       return false;
     }
 
-    list.push(modeId);
+    list.push(encodeModeVote(modeId, isTeam));
     return true;
   }
 
@@ -94,15 +100,19 @@ export class ModeVotePool {
     botId: PlayerId,
     codex: CodexPreferences,
     allModeIds: readonly string[],
-    rng: () => number = Math.random
+    rng: () => number = Math.random,
+    teamEligibleModeIds?: readonly string[]
   ): string[] {
     const liked = codex.getLikedIds(botId, 'modes', allModeIds);
     const pool = liked.length > 0 ? liked : [...allModeIds];
+    const teamSet = new Set(teamEligibleModeIds ?? []);
     const added: string[] = [];
     while (!this.isPlayerDone(botId)) {
-      const chosen = pool[Math.floor(rng() * pool.length)];
-      this.submitPick(botId, chosen, codex, allModeIds);
-      added.push(chosen);
+      const chosenBase = pool[Math.floor(rng() * pool.length)];
+      const pickTeam = teamSet.has(chosenBase) && rng() < 0.35;
+      const entry = encodeModeVote(chosenBase, pickTeam);
+      this.submitPick(botId, entry, codex, allModeIds, teamEligibleModeIds);
+      added.push(entry);
     }
     return added;
   }

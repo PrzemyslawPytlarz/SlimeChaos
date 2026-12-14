@@ -7,18 +7,32 @@ import { AudioManager } from '../core/AudioManager';
 import { CodexPreferences } from '../core/CodexPreferences';
 import { ContentRegistry } from '../core/ContentRegistry';
 import {
+  CosmeticHatId,
+  getSavedUnlockedHats,
+  isSecretHatId,
+  saveUnlockedHats,
+} from '../core/cosmetics';
+import {
   createDefaultMatchSettings,
   getActiveHumanIds,
   getActivePlayerSlots,
   getTotalPlannedRounds,
   MatchSettings,
   sanitizeMatchSettings,
+  saveHostHatId,
 } from '../core/MatchSettings';
 import { DraftStage, MatchPhase, PlayerId, PlayerSlotConfig, RoundOutcome } from '../core/types';
+import { modeSupportsTeams } from '../modes/BaseGameMode';
 import { InputProvider } from '../player/InputProvider';
 import { LobbyStationId, LobbyWorld } from './LobbyWorld';
+import { MatchStatsTracker, PlayerFunStatAward } from './MatchStatsTracker';
 import { ModeVotePool } from './ModeVotePool';
 import { RoundController } from './RoundController';
+import {
+  assignBalancedTeamsByScore,
+  decodeModeVote,
+  resolveLobbyTeamCount,
+} from './TeamAssignment';
 
 export interface DraftRuntimeState {
   stage: DraftStage;
@@ -42,19 +56,24 @@ export class MatchManager {
   public readonly audio: AudioManager;
   public readonly draftManager: ChaosDraftManager;
   public readonly modeVotePool: ModeVotePool;
+  public readonly statsTracker = new MatchStatsTracker();
 
   public settings: MatchSettings = createDefaultMatchSettings();
   public phase: MatchPhase = 'MAIN_MENU';
   public isSandboxMode = false;
+  public sandboxFromCodex = false;
 
   public currentRoundIndex = 0; // 1-based during match
   public totalPlannedRounds = 0;
   public isSuddenDeath = false;
   public matchScores: Map<PlayerId, number> = new Map();
   public previousMatchScores: Map<PlayerId, number> = new Map();
+  public matchAwards: Record<string, PlayerFunStatAward> = {};
+  public unlockedHatsByPlayer: Map<PlayerId, Set<CosmeticHatId>> = new Map();
   public roundEndElapsed = 0;
 
   public currentModeId = 'sumo_knockout';
+  public currentRoundIsTeam = false;
   public currentMapId = 'floating_courtyard';
   public lastRoundOutcome: RoundOutcome | null = null;
   public draftState: DraftRuntimeState | null = null;
@@ -79,7 +98,50 @@ export class MatchManager {
     this.audio = audio;
     this.draftManager = new ChaosDraftManager(registry.cards);
     this.modeVotePool = new ModeVotePool();
+    this.unlockedHatsByPlayer.set(0, new Set(getSavedUnlockedHats()));
     this.mountBackdropArena('floating_courtyard');
+  }
+
+  public getUnlockedHats(playerId: PlayerId): CosmeticHatId[] {
+    return [...(this.unlockedHatsByPlayer.get(playerId) ?? [])];
+  }
+
+  public setPlayerUnlockedHats(playerId: PlayerId, hats: readonly CosmeticHatId[]): void {
+    const clean = new Set<CosmeticHatId>(hats.filter((h) => isSecretHatId(h)));
+    this.unlockedHatsByPlayer.set(playerId, clean);
+  }
+
+  public exportUnlockedHatsRecord(): Record<string, CosmeticHatId[]> {
+    const out: Record<string, CosmeticHatId[]> = {};
+    for (const [pid, set] of this.unlockedHatsByPlayer) {
+      if (set.size > 0) {
+        out[String(pid)] = [...set];
+      }
+    }
+    return out;
+  }
+
+  public unlockAndEquipHat(playerId: PlayerId, hatId: CosmeticHatId): void {
+    let set = this.unlockedHatsByPlayer.get(playerId);
+    if (!set) {
+      set = new Set();
+      this.unlockedHatsByPlayer.set(playerId, set);
+    }
+    if (isSecretHatId(hatId)) {
+      set.add(hatId);
+    }
+    const slot = this.settings.players[playerId];
+    if (playerId === 0 && slot && slot.input !== 'remote') {
+      saveUnlockedHats(set);
+      saveHostHatId(hatId);
+    }
+    const next = structuredClone(this.settings);
+    if (next.players[playerId]) {
+      next.players[playerId].hatId = hatId;
+      this.updateSettings(next, true);
+    } else {
+      this.emitChange();
+    }
   }
 
   public onStateChange(fn: () => void): () => void {
@@ -94,7 +156,7 @@ export class MatchManager {
   public updateSettings(next: MatchSettings, emit = true): void {
     this.settings = sanitizeMatchSettings(next);
     if (this.lobbyWorld) {
-      this.lobbyWorld.syncSlots(this.getActiveSlots());
+      this.lobbyWorld.syncSlots(this.getActiveSlots(), this.settings.playerJumps);
     }
     if (emit) {
       this.emitChange();
@@ -105,10 +167,24 @@ export class MatchManager {
     return getActivePlayerSlots(this.settings);
   }
 
+  public getActiveTeamCount(): number | null {
+    return resolveLobbyTeamCount(
+      this.getActiveSlots().length,
+      this.settings.teamCountMode,
+      this.settings.fairTeamsOnly
+    );
+  }
+
+  public getTeamEligibleModeIds(): string[] {
+    if (this.getActiveTeamCount() === null) return [];
+    return this.registry.modes.filter((m) => modeSupportsTeams(m)).map((m) => m.id);
+  }
+
   public goToMainMenu(): void {
     this.teardownRound();
     this.teardownLobbyWorld();
     this.isSandboxMode = false;
+    this.sandboxFromCodex = false;
     this.draftState = null;
     this.phase = 'MAIN_MENU';
     this.mountBackdropArena(this.currentMapId);
@@ -119,6 +195,7 @@ export class MatchManager {
     this.teardownRound();
     this.teardownLobbyWorld();
     this.isSandboxMode = false;
+    this.sandboxFromCodex = false;
     this.phase = 'CODEX';
     this.mountBackdropArena(this.currentMapId);
     this.emitChange();
@@ -128,6 +205,7 @@ export class MatchManager {
     this.teardownRound();
     this.teardownBackdropArena();
     this.isSandboxMode = false;
+    this.sandboxFromCodex = false;
     this.phase = 'LOBBY';
     this.mountLobbyWorld();
     this.emitChange();
@@ -144,6 +222,7 @@ export class MatchManager {
     this.teardownRound();
     this.teardownLobbyWorld();
     this.isSandboxMode = false;
+    this.sandboxFromCodex = false;
     this.isSuddenDeath = false;
     this.currentRoundIndex = 0;
     this.totalPlannedRounds = getTotalPlannedRounds(this.settings);
@@ -153,6 +232,8 @@ export class MatchManager {
     const activeIds = slots.map((s) => s.id);
     this.matchScores.clear();
     this.previousMatchScores.clear();
+    this.matchAwards = {};
+    this.statsTracker.reset(activeIds);
     for (const pid of activeIds) {
       this.matchScores.set(pid, 0);
       this.previousMatchScores.set(pid, 0);
@@ -165,9 +246,10 @@ export class MatchManager {
       this.modeVotePool.reset(activeIds);
       // Auto-submit votes for AI bots right away
       const allModeIds = this.registry.getAllModeIds();
+      const teamEligible = this.getTeamEligibleModeIds();
       for (const slot of slots) {
         if (slot.input === 'bot') {
-          this.modeVotePool.autoSubmitForBot(slot.id, this.codex, allModeIds);
+          this.modeVotePool.autoSubmitForBot(slot.id, this.codex, allModeIds, Math.random, teamEligible);
         }
       }
       this.phase = 'MODE_VOTE';
@@ -179,7 +261,9 @@ export class MatchManager {
         this.finalizeModeVoteAndBegin();
       }
     } else {
-      this.currentModeId = this.settings.modeRotation;
+      const decoded = decodeModeVote(this.settings.modeRotation);
+      this.currentModeId = decoded.modeId;
+      this.currentRoundIsTeam = decoded.isTeam;
       this.beginFirstRoundOrDraft();
     }
   }
@@ -187,9 +271,10 @@ export class MatchManager {
   public finalizeModeVoteAndBegin(): void {
     const activeIds = this.getActiveSlots().map((s) => s.id);
     const allModeIds = this.registry.getAllModeIds();
+    const teamEligible = this.getTeamEligibleModeIds();
     for (const pid of activeIds) {
       if (!this.modeVotePool.isPlayerDone(pid)) {
-        this.modeVotePool.autoSubmitForBot(pid, this.codex, allModeIds);
+        this.modeVotePool.autoSubmitForBot(pid, this.codex, allModeIds, Math.random, teamEligible);
       }
     }
     this.modeVotePool.finalizeAndShuffle();
@@ -207,10 +292,16 @@ export class MatchManager {
   /**
    * Launches an instant Dev / Codex Sandbox round with chosen Mode + Map + Chaos Cards.
    */
-  public launchSandbox(modeId: string, mapId: string, cardIds: readonly string[]): void {
+  public launchSandbox(
+    modeId: string,
+    mapId: string,
+    cardIds: readonly string[],
+    fromCodex = false
+  ): void {
     this.teardownRound();
     this.teardownLobbyWorld();
     this.isSandboxMode = true;
+    this.sandboxFromCodex = fromCodex;
     this.isSuddenDeath = false;
     this.currentModeId = modeId;
     this.currentMapId = mapId;
@@ -223,7 +314,12 @@ export class MatchManager {
 
   public restartSandboxRound(): void {
     if (!this.isSandboxMode) return;
-    this.launchSandbox(this.currentModeId, this.currentMapId, this.draftManager.getActiveCardIds());
+    this.launchSandbox(
+      this.currentModeId,
+      this.currentMapId,
+      this.draftManager.getActiveCardIds(),
+      this.sandboxFromCodex
+    );
   }
 
   private rebuildMapQueue(): void {
@@ -244,11 +340,11 @@ export class MatchManager {
     return this.mapCycleQueue.shift() ?? 'floating_courtyard';
   }
 
-  private drawNextModeId(): string {
+  private drawNextModeEntry(): { modeId: string; isTeam: boolean } {
     if (this.settings.modeRotation !== 'vote_pool') {
-      return this.settings.modeRotation;
+      return decodeModeVote(this.settings.modeRotation);
     }
-    return this.modeVotePool.drawNextMode() ?? 'sumo_knockout';
+    return decodeModeVote(this.modeVotePool.drawNextMode() ?? 'sumo_knockout');
   }
 
   private launchNextMatchRound(suddenDeath = false): void {
@@ -256,13 +352,20 @@ export class MatchManager {
     if (!suddenDeath) {
       this.currentRoundIndex++;
     }
-    const modeId = this.drawNextModeId();
+    const drawn = this.drawNextModeEntry();
     const mapId = this.drawNextMapId();
-    this.currentModeId = modeId;
+    this.currentModeId = drawn.modeId;
     this.currentMapId = mapId;
 
     const isFinalRound = !suddenDeath && this.currentRoundIndex >= this.totalPlannedRounds;
-    this.startRoundWith(modeId, mapId, this.draftManager.getActiveCardIds(), isFinalRound, suddenDeath);
+    this.startRoundWith(
+      drawn.modeId,
+      mapId,
+      this.draftManager.getActiveCardIds(),
+      isFinalRound,
+      suddenDeath,
+      drawn.isTeam && !suddenDeath
+    );
   }
 
   private startRoundWith(
@@ -270,7 +373,8 @@ export class MatchManager {
     mapId: string,
     cardIds: readonly string[],
     isFinalRound: boolean,
-    isSuddenDeath: boolean
+    isSuddenDeath: boolean,
+    wantTeamRound = false
   ): void {
     this.teardownBackdropArena();
     this.teardownRound();
@@ -293,6 +397,28 @@ export class MatchManager {
           ];
     }
 
+    const resolvedTeamCount =
+      wantTeamRound && modeSupportsTeams(modeMeta)
+        ? resolveLobbyTeamCount(
+            roundSlots.length,
+            this.settings.teamCountMode,
+            this.settings.fairTeamsOnly
+          )
+        : null;
+    const isTeamRound = resolvedTeamCount !== null && resolvedTeamCount >= 2;
+    this.currentRoundIsTeam = isTeamRound;
+    const teamAssignments = isTeamRound
+      ? assignBalancedTeamsByScore(
+          roundSlots.map((s) => s.id),
+          this.matchScores,
+          resolvedTeamCount!
+        )
+      : undefined;
+
+    if (!this.isSandboxMode) {
+      this.statsTracker.startRound();
+    }
+
     this.roundController = new RoundController(this.rapier, this.scene, this.camera, this.audio, {
       modeMeta,
       mapMeta,
@@ -302,6 +428,10 @@ export class MatchManager {
       isFinalRound,
       doubleFinalRoundPoints: this.settings.doubleFinalRoundPoints,
       isSuddenDeath,
+      playerJumps: this.settings.playerJumps,
+      statsTracker: this.isSandboxMode ? undefined : this.statsTracker,
+      teamAssignments,
+      teamCount: isTeamRound ? resolvedTeamCount! : undefined,
     });
 
     this.phase = 'ROUND_INTRO';
@@ -311,6 +441,9 @@ export class MatchManager {
   private beginChaosDraft(): void {
     const pickerId = this.draftManager.popNextPicker();
     if (pickerId === null) {
+      this.matchAwards = this.statsTracker.computeFunniestPlayerAwards(
+        this.getActiveSlots().map((s) => s.id)
+      );
       this.phase = 'MATCH_SUMMARY';
       this.mountBackdropArena(this.currentMapId);
       this.emitChange();
@@ -472,6 +605,9 @@ export class MatchManager {
       }
 
       this.teardownRound();
+      this.matchAwards = this.statsTracker.computeFunniestPlayerAwards(
+        this.getActiveSlots().map((s) => s.id)
+      );
       this.mountBackdropArena(this.currentMapId);
       this.phase = 'MATCH_SUMMARY';
       this.emitChange();
@@ -567,7 +703,7 @@ export class MatchManager {
 
   public mountLobbyWorld(): void {
     if (this.lobbyWorld) {
-      this.lobbyWorld.syncSlots(this.getActiveSlots());
+      this.lobbyWorld.syncSlots(this.getActiveSlots(), this.settings.playerJumps);
       return;
     }
     this.teardownBackdropArena();
@@ -576,7 +712,9 @@ export class MatchManager {
       this.scene,
       this.camera,
       this.audio,
-      this.getActiveSlots()
+      this.getActiveSlots(),
+      this.settings.playerJumps,
+      (playerId, hatId) => this.unlockAndEquipHat(playerId, hatId)
     );
   }
 

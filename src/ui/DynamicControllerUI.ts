@@ -1,7 +1,11 @@
 import {
-  COSMETIC_HATS,
+  EYE_STYLES,
   getCosmeticHatName,
+  getEyeStyleName,
+  getSavedUnlockedHats,
+  getVisibleCosmeticHats,
   sanitizeCosmeticHatId,
+  sanitizeEyeStyleId,
 } from '../core/cosmetics';
 import {
   localizeActionLabel,
@@ -11,14 +15,17 @@ import {
   localizeModeName,
 } from '../core/contentI18n';
 import { ContentRegistry } from '../core/ContentRegistry';
+import { localizeInRoundText } from '../core/gameTextI18n';
 import { getLanguage, LanguageCode, setLanguage, SUPPORTED_LANGUAGES, t } from '../core/i18n';
 import { sanitizeRoomCode } from '../core/Router';
 import { CHAOS_CATEGORY_COLORS, getSlimeColor, SLIME_COLORS } from '../core/types';
+import { encodeModeVote } from '../match/TeamAssignment';
+import { modeSupportsTeams } from '../modes/BaseGameMode';
 import { ControllerStatePayload, NetGameEvent } from '../net/NetProtocol';
 import { ClientConnectionStatus, NetworkClient } from '../net/NetworkClient';
 import { InputProvider, PlayerInputFrame } from '../player/InputProvider';
 import { getCardIconSvg, getModeIconSvg } from './icons';
-import { getSavedNickname, saveColorIndex, saveHatId, saveNickname } from './JoinRoomUI';
+import { getSavedNickname, saveColorIndex, saveEyeId, saveHatId, saveNickname } from './JoinRoomUI';
 import { Wardrobe3DRenderer, WardrobePreviewEntry } from './Wardrobe3DRenderer';
 
 /**
@@ -32,8 +39,9 @@ export class DynamicControllerUI {
   private connStatus: ClientConnectionStatus = 'idle';
   private connMessage = '';
   private lobbyWardrobeOpen = false;
-  private wardrobeTab: 'name' | 'color' | 'hat' = 'hat';
+  private wardrobeTab: 'name' | 'color' | 'eyes' | 'hat' = 'hat';
   private hatScrollTop = 0;
+  private eyeScrollTop = 0;
   private colorScrollTop = 0;
   private menuOpen = false;
   private confirmDisconnect = false;
@@ -315,21 +323,28 @@ export class DynamicControllerUI {
       this.releaseWakeLock();
     }
 
-    // 3. LOBBY WARDROBE (Tabbed Name / Color / 3D Hats on phone!)
+    // 3. LOBBY WARDROBE (Tabbed Name / Color / Eyes / 3D Hats on phone!)
     if (st.phase === 'LOBBY' && this.lobbyWardrobeOpen) {
       const myHat = sanitizeCosmeticHatId(st.hatId);
-      const key = `lobbyWardrobe:${st.slotId}:${st.playerName}:${st.colorIndex}:${myHat}:${this.wardrobeTab}:${st.takenColorIndices.join(',')}:${st.roomCode}:${getLanguage()}`;
+      const myEye = sanitizeEyeStyleId(st.eyeId);
+      const myUnlocked = [...getSavedUnlockedHats(), ...(st.unlockedHats ?? [])];
+      const visibleHats = getVisibleCosmeticHats(myUnlocked);
+      const key = `lobbyWardrobe:${st.slotId}:${st.playerName}:${st.colorIndex}:${myHat}:${myEye}:${visibleHats.length}:${this.wardrobeTab}:${st.takenColorIndices.join(',')}:${st.roomCode}:${getLanguage()}`;
       if (key === this.lastScreenKey) return;
       this.lastScreenKey = key;
 
       const takenSet = new Set(st.takenColorIndices);
 
+      const slimePreviewHtml = `
+        <div class="wardrobe-preview-stage">
+          <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${col.hex}" data-wardrobe-slime-hat="${myHat}" data-wardrobe-slime-eye="${myEye}"></div>
+          <div class="wardrobe-color-label">${escapeHtml(st.playerName)}</div>
+        </div>
+      `;
+
       const tabBodyHtml =
         this.wardrobeTab === 'name'
           ? `
-            <div class="wardrobe-preview-stage">
-              <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${col.hex}" data-wardrobe-slime-hat="${myHat}"></div>
-            </div>
             <div class="wardrobe-field">
               <div class="join-label">${t('join.nickname')}</div>
               <div style="display:flex; gap:8px;">
@@ -347,9 +362,6 @@ export class DynamicControllerUI {
           `
           : this.wardrobeTab === 'color'
             ? `
-              <div class="wardrobe-preview-stage">
-                <div class="wardrobe-slime-3d-box" data-wardrobe-slime="${col.hex}" data-wardrobe-slime-hat="${myHat}"></div>
-              </div>
               <div class="wardrobe-field">
                 <div class="wardrobe-color-scroll" data-wardrobe-color-scroll>
                   <div class="wardrobe-swatches">
@@ -372,14 +384,34 @@ export class DynamicControllerUI {
                 </div>
               </div>
             `
-            : `
+            : this.wardrobeTab === 'eyes'
+              ? `
+                <div class="wardrobe-eye-scroll" data-wardrobe-scroll-clip data-wardrobe-eye-scroll>
+                  <div class="wardrobe-eye-grid">
+                    ${EYE_STYLES.map((eye) => {
+                      const isSelected = eye.id === myEye;
+                      return `
+                        <button
+                          class="hat-choice-btn hat-choice-3d eye-choice-btn ${isSelected ? 'selected' : ''}"
+                          type="button"
+                          data-ctrl-pick-eye="${eye.id}"
+                        >
+                          <span class="hat-3d-viewport eye-3d-viewport" data-wardrobe-eye="${eye.id}" data-wardrobe-eye-color="${col.hex}"></span>
+                          <span class="hat-choice-name">${escapeHtml(getEyeStyleName(eye.id))}</span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              `
+              : `
               <div class="wardrobe-hat-scroll" data-wardrobe-scroll-clip>
                 <div class="wardrobe-hat-grid-noscroll ctrl-hat-grid">
-                  ${COSMETIC_HATS.map((hat) => {
+                  ${visibleHats.map((hat) => {
                     const isSelected = hat.id === myHat;
                     return `
                       <button
-                        class="hat-choice-btn hat-choice-3d ${isSelected ? 'selected' : ''}"
+                        class="hat-choice-btn hat-choice-3d ${isSelected ? 'selected' : ''} ${hat.secret ? 'is-secret-hat' : ''}"
                         type="button"
                         data-ctrl-pick-hat="${hat.id}"
                       >
@@ -415,11 +447,15 @@ export class DynamicControllerUI {
               <button class="tab-btn ${this.wardrobeTab === 'color' ? 'active' : ''}" data-ctrl-wardrobe-tab="color">
                 ${t('lobby.slimeColor')}
               </button>
+              <button class="tab-btn ${this.wardrobeTab === 'eyes' ? 'active' : ''}" data-ctrl-wardrobe-tab="eyes">
+                ${t('lobby.slimeEyes')}
+              </button>
               <button class="tab-btn ${this.wardrobeTab === 'hat' ? 'active' : ''}" data-ctrl-wardrobe-tab="hat">
                 ${t('lobby.slimeHat')}
               </button>
             </div>
 
+            ${slimePreviewHtml}
             ${tabBodyHtml}
           </div>
         </div>
@@ -456,21 +492,44 @@ export class DynamicControllerUI {
           this.netClient.sendLobbyUpdate({ hatId });
         });
       });
+      container.querySelectorAll<HTMLButtonElement>('[data-ctrl-pick-eye]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const eyeId = sanitizeEyeStyleId(btn.dataset.ctrlPickEye);
+          this.vibrate(18);
+          saveEyeId(eyeId);
+          this.netClient.sendLobbyUpdate({ eyeId });
+        });
+      });
       container.querySelectorAll<HTMLButtonElement>('[data-ctrl-wardrobe-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.wardrobeTab = (btn.dataset.ctrlWardrobeTab as 'name' | 'color' | 'hat') || 'hat';
+          this.wardrobeTab = (btn.dataset.ctrlWardrobeTab as 'name' | 'color' | 'eyes' | 'hat') || 'hat';
           this.vibrate(12);
           this.lastScreenKey = '';
           this.render(container);
         });
       });
 
-      const hatScroll = container.querySelector<HTMLElement>('[data-wardrobe-scroll-clip]');
+      const hatScroll = container.querySelector<HTMLElement>('.wardrobe-hat-scroll');
       if (hatScroll) {
         hatScroll.scrollTop = this.hatScrollTop;
-        hatScroll.addEventListener('scroll', () => {
-          this.hatScrollTop = hatScroll.scrollTop;
-        });
+        hatScroll.addEventListener(
+          'scroll',
+          () => {
+            this.hatScrollTop = hatScroll.scrollTop;
+          },
+          { passive: true }
+        );
+      }
+      const eyeScroll = container.querySelector<HTMLElement>('[data-wardrobe-eye-scroll]');
+      if (eyeScroll) {
+        eyeScroll.scrollTop = this.eyeScrollTop;
+        eyeScroll.addEventListener(
+          'scroll',
+          () => {
+            this.eyeScrollTop = eyeScroll.scrollTop;
+          },
+          { passive: true }
+        );
       }
       const colorScroll = container.querySelector<HTMLElement>('[data-wardrobe-color-scroll]');
       if (colorScroll) {
@@ -489,11 +548,18 @@ export class DynamicControllerUI {
           element: slimeEl,
           colorHex: Number(slimeEl.getAttribute('data-wardrobe-slime') || 0xff4757),
           hatId: sanitizeCosmeticHatId(slimeEl.getAttribute('data-wardrobe-slime-hat')),
+          eyeId: sanitizeEyeStyleId(slimeEl.getAttribute('data-wardrobe-slime-eye')),
+          spin: false,
         });
       }
       container.querySelectorAll<HTMLElement>('[data-wardrobe-hat]').forEach((el) => {
         const hatId = sanitizeCosmeticHatId(el.getAttribute('data-wardrobe-hat'));
         if (hatId !== 'none') entries.push({ kind: 'hat', key: `phone-hat:${hatId}`, element: el, hatId });
+      });
+      container.querySelectorAll<HTMLElement>('[data-wardrobe-eye]').forEach((el) => {
+        const eyeId = sanitizeEyeStyleId(el.getAttribute('data-wardrobe-eye'));
+        const colorHex = Number(el.getAttribute('data-wardrobe-eye-color') || 0xff4757);
+        entries.push({ kind: 'eye', key: `phone-eye:${eyeId}`, element: el, eyeId, colorHex });
       });
       this.wardrobe3D.mount(entries);
 
@@ -511,7 +577,8 @@ export class DynamicControllerUI {
     this.wardrobe3D.unmount();
     if (st.phase === 'MODE_VOTE') {
       const dotsByMode = st.voteDotsByMode ?? {};
-      const key = `vote:${st.voteRemaining}:${st.myVotePicks.join(',')}:${JSON.stringify(dotsByMode)}`;
+      const activeTeamCount = st.activeTeamCount ?? null;
+      const key = `vote:${activeTeamCount}:${st.voteRemaining}:${st.myVotePicks.join(',')}:${JSON.stringify(dotsByMode)}`;
       if (key === this.lastScreenKey) return;
       this.lastScreenKey = key;
 
@@ -549,7 +616,55 @@ export class DynamicControllerUI {
               .map((m) => {
                 const isLiked = likedSet.size === 0 || likedSet.has(m.id);
                 const blocked = !isLiked;
-                const voterColors = dotsByMode[m.id] ?? [];
+                const canTeam = activeTeamCount !== null && modeSupportsTeams(m);
+                const teamEntryId = encodeModeVote(m.id, true);
+                const ffaColors = dotsByMode[m.id] ?? [];
+                const teamColors = dotsByMode[teamEntryId] ?? [];
+                if (canTeam) {
+                  return `
+                    <div class="vote-tile ctrl-vote-tile has-team-choice ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}">
+                      <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor}; color:#fff;">
+                        ${getModeIconSvg(m.id)}
+                      </div>
+                      <div style="font-weight:900; font-size:13px; line-height:1.15; color:var(--ink);">${localizeModeName(m)}</div>
+                      <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
+                        ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
+                      </div>
+                      <div class="vote-variant-row">
+                        <button
+                          class="vote-variant-btn is-ffa"
+                          type="button"
+                          data-ctrl-vote="${m.id}"
+                          ${blocked || locked ? 'disabled' : ''}
+                        >
+                          <span>${t('vote.ffa')}</span>
+                          ${
+                            ffaColors.length > 0
+                              ? `<span class="vote-variant-dots">${ffaColors
+                                  .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                  .join('')}</span>`
+                              : ''
+                          }
+                        </button>
+                        <button
+                          class="vote-variant-btn is-team"
+                          type="button"
+                          data-ctrl-vote="${teamEntryId}"
+                          ${blocked || locked ? 'disabled' : ''}
+                        >
+                          <span>${t('vote.team', { count: activeTeamCount })}</span>
+                          ${
+                            teamColors.length > 0
+                              ? `<span class="vote-variant-dots">${teamColors
+                                  .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                  .join('')}</span>`
+                              : ''
+                          }
+                        </button>
+                      </div>
+                    </div>
+                  `;
+                }
                 return `
                   <button
                     class="vote-tile ctrl-vote-tile ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}"
@@ -557,9 +672,9 @@ export class DynamicControllerUI {
                     ${blocked || locked ? 'disabled' : ''}
                   >
                     ${
-                      voterColors.length > 0
+                      ffaColors.length > 0
                         ? `<div class="vote-picks-dots">
-                             ${voterColors
+                             ${ffaColors
                                .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
                                .join('')}
                            </div>`
@@ -981,25 +1096,35 @@ export class DynamicControllerUI {
       }
     }
 
-    // Urgent alert banner (bomb fuse, storm, Red Light, Lava, eliminated)
+    // Urgent alert banner (bomb fuse, storm, Red Light, Lava, Color Drop, eliminated)
     if (this.alertEl) {
-      const alertText = isLobby
-        ? t('ctrl.lobbyWalk')
-        : !st.alive
-          ? t('ctrl.eliminated')
-          : st.overheadTag || st.modeStatusText || '';
-      if (alertText) {
+      if (isLobby) {
         this.alertEl.style.display = 'block';
-        this.alertEl.textContent = alertText;
-        const urgent =
-          !st.alive ||
-          alertText.includes('BOMB') ||
-          alertText.includes('RED') ||
-          alertText.includes('LAVA') ||
-          alertText.includes('STORM');
-        this.alertEl.classList.toggle('urgent', urgent);
+        this.alertEl.textContent = t('ctrl.lobbyWalk');
+        this.alertEl.style.color = '';
+        this.alertEl.classList.remove('urgent');
+      } else if (!st.alive) {
+        this.alertEl.style.display = 'block';
+        this.alertEl.textContent = t('ctrl.eliminated');
+        this.alertEl.style.color = '';
+        this.alertEl.classList.add('urgent');
       } else {
-        this.alertEl.style.display = 'none';
+        const rawAlert = st.overheadTag || st.modeStatusText || '';
+        if (rawAlert) {
+          const info = localizeInRoundText(rawAlert);
+          this.alertEl.style.display = 'block';
+          this.alertEl.textContent = info.text;
+          const urgent =
+            rawAlert.includes('BOMB') ||
+            rawAlert.includes('RED') ||
+            rawAlert.includes('LAVA') ||
+            rawAlert.includes('STORM');
+          this.alertEl.classList.toggle('urgent', urgent && !info.textColor);
+          this.alertEl.style.color = info.textColor ?? '';
+        } else {
+          this.alertEl.style.display = 'none';
+          this.alertEl.style.color = '';
+        }
       }
     }
   }

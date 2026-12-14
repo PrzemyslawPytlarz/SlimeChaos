@@ -1,4 +1,4 @@
-import { MAX_PLAYERS, PlayerId } from './types';
+import { PlayerId } from './types';
 
 export type CodexItemKind = 'modes' | 'maps' | 'cards';
 
@@ -10,7 +10,8 @@ export interface SerializedCodexProfile {
 
 interface SerializedCodexData {
   version: number;
-  profiles: Record<string, SerializedCodexProfile>;
+  shared?: SerializedCodexProfile;
+  profiles?: Record<string, SerializedCodexProfile>;
 }
 
 const STORAGE_KEY = 'chaos_cards_party_codex_v1';
@@ -34,30 +35,23 @@ function getSafeStorage(customStorage?: StorageLike): StorageLike | null {
 }
 
 /**
- * Tracks per-player (P1-P4) liked pools for Modes, Maps, and Chaos Cards.
- * Internally stores unliked IDs so newly added content defaults to LIKED automatically.
+ * Tracks a single shared local Codex (enabled Modes, Maps, and Chaos Cards) for all local players,
+ * while supporting independent per-slot remote profiles (`remoteOverrides`) sent by online players.
+ * Internally stores disabled IDs so newly added content defaults to ENABLED automatically.
  */
 export class CodexPreferences {
-  private unliked: Map<PlayerId, Record<CodexItemKind, Set<string>>> = new Map();
+  private localUnliked: Record<CodexItemKind, Set<string>> = {
+    modes: new Set(),
+    maps: new Set(),
+    cards: new Set(),
+  };
   private remoteOverrides: Map<PlayerId, Record<CodexItemKind, Set<string>>> = new Map();
   private storage: StorageLike | null;
   private listeners: Set<() => void> = new Set();
 
   constructor(customStorage?: StorageLike) {
     this.storage = getSafeStorage(customStorage);
-    for (let pid = 0; pid < MAX_PLAYERS; pid++) {
-      this.unliked.set(pid, { modes: new Set(), maps: new Set(), cards: new Set() });
-    }
     this.load();
-  }
-
-  private getLocalBucket(playerId: PlayerId): Record<CodexItemKind, Set<string>> {
-    let bucket = this.unliked.get(playerId);
-    if (!bucket) {
-      bucket = { modes: new Set(), maps: new Set(), cards: new Set() };
-      this.unliked.set(playerId, bucket);
-    }
-    return bucket;
   }
 
   public onChange(listener: () => void): () => void {
@@ -70,12 +64,11 @@ export class CodexPreferences {
     for (const fn of this.listeners) fn();
   }
 
-  public exportProfile(playerId: PlayerId): SerializedCodexProfile {
-    const src = this.getLocalBucket(playerId);
+  public exportProfile(_playerId: PlayerId = 0): SerializedCodexProfile {
     return {
-      unlikedModes: [...src.modes],
-      unlikedMaps: [...src.maps],
-      unlikedCards: [...src.cards],
+      unlikedModes: [...this.localUnliked.modes],
+      unlikedMaps: [...this.localUnliked.maps],
+      unlikedCards: [...this.localUnliked.cards],
     };
   }
 
@@ -97,15 +90,15 @@ export class CodexPreferences {
 
   private getEffectiveUnliked(playerId: PlayerId, kind: CodexItemKind): Set<string> {
     const override = this.remoteOverrides.get(playerId);
-    return override ? override[kind] : this.getLocalBucket(playerId)[kind];
+    return override ? override[kind] : this.localUnliked[kind];
   }
 
   public isLiked(playerId: PlayerId, kind: CodexItemKind, id: string): boolean {
     return !this.getEffectiveUnliked(playerId, kind).has(id);
   }
 
-  public setLiked(playerId: PlayerId, kind: CodexItemKind, id: string, liked: boolean): void {
-    const set = this.getLocalBucket(playerId)[kind];
+  public setLiked(_playerId: PlayerId, kind: CodexItemKind, id: string, liked: boolean): void {
+    const set = this.localUnliked[kind];
     if (liked) {
       set.delete(id);
     } else {
@@ -120,13 +113,13 @@ export class CodexPreferences {
     return next;
   }
 
-  public likeAll(playerId: PlayerId, kind: CodexItemKind): void {
-    this.getLocalBucket(playerId)[kind].clear();
+  public likeAll(_playerId: PlayerId, kind: CodexItemKind): void {
+    this.localUnliked[kind].clear();
     this.emit();
   }
 
-  public clearTab(playerId: PlayerId, kind: CodexItemKind, allIds: readonly string[]): void {
-    const set = this.getLocalBucket(playerId)[kind];
+  public clearTab(_playerId: PlayerId, kind: CodexItemKind, allIds: readonly string[]): void {
+    const set = this.localUnliked[kind];
     set.clear();
     for (const id of allIds) {
       set.add(id);
@@ -134,20 +127,13 @@ export class CodexPreferences {
     this.emit();
   }
 
-  public copyProfileToAll(sourcePlayerId: PlayerId): void {
-    const source = this.getLocalBucket(sourcePlayerId);
-    for (let pid = 0; pid < MAX_PLAYERS; pid++) {
-      if (pid === sourcePlayerId) continue;
-      const dst = this.getLocalBucket(pid);
-      dst.modes = new Set(source.modes);
-      dst.maps = new Set(source.maps);
-      dst.cards = new Set(source.cards);
-    }
+  public copyProfileToAll(_sourcePlayerId: PlayerId): void {
+    // Local Codex is unified across all local players; emit to keep listeners synced.
     this.emit();
   }
 
   /**
-   * Strictly returns only the IDs liked by the given player.
+   * Strictly returns only the IDs enabled for the given player (remote profile if online, shared local Codex otherwise).
    */
   public getLikedIds(playerId: PlayerId, kind: CodexItemKind, allIds: readonly string[]): string[] {
     const unlikedSet = this.getEffectiveUnliked(playerId, kind);
@@ -159,48 +145,37 @@ export class CodexPreferences {
   }
 
   /**
-   * Returns the union of liked maps across active human players (or active players if all bots).
+   * Returns the host's enabled map pool (used both locally and online so the host controls map rotation).
    */
   public getActiveLikedMaps(
-    humanPlayerIds: readonly PlayerId[],
-    fallbackPlayerIds: readonly PlayerId[],
+    _humanPlayerIds: readonly PlayerId[],
+    _fallbackPlayerIds: readonly PlayerId[],
     allMapIds: readonly string[]
   ): string[] {
-    const poolPlayers = humanPlayerIds.length > 0 ? humanPlayerIds : fallbackPlayerIds;
-    const likedSet = new Set<string>();
-    for (const pid of poolPlayers) {
-      for (const mapId of this.getLikedIds(pid, 'maps', allMapIds)) {
-        likedSet.add(mapId);
-      }
-    }
-    const result = allMapIds.filter((id) => likedSet.has(id));
+    const result = allMapIds.filter((id) => !this.localUnliked.maps.has(id));
     return result.length > 0 ? result : [...allMapIds];
   }
 
   public resetAll(): void {
-    for (const bucket of this.unliked.values()) {
-      bucket.modes.clear();
-      bucket.maps.clear();
-      bucket.cards.clear();
-    }
+    this.localUnliked.modes.clear();
+    this.localUnliked.maps.clear();
+    this.localUnliked.cards.clear();
     this.emit();
   }
 
   private save(): void {
     if (!this.storage) return;
     try {
-      const payload: SerializedCodexData = {
-        version: 1,
-        profiles: {},
+      const shared: SerializedCodexProfile = {
+        unlikedModes: [...this.localUnliked.modes],
+        unlikedMaps: [...this.localUnliked.maps],
+        unlikedCards: [...this.localUnliked.cards],
       };
-      for (const pid of [0, 1, 2, 3] as PlayerId[]) {
-        const b = this.getLocalBucket(pid);
-        payload.profiles[String(pid)] = {
-          unlikedModes: [...b.modes],
-          unlikedMaps: [...b.maps],
-          unlikedCards: [...b.cards],
-        };
-      }
+      const payload: SerializedCodexData = {
+        version: 2,
+        shared,
+        profiles: { '0': shared },
+      };
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore quota / storage access errors
@@ -213,15 +188,12 @@ export class CodexPreferences {
       const raw = this.storage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<SerializedCodexData>;
-      if (!parsed || typeof parsed !== 'object' || !parsed.profiles) return;
-      for (const pid of [0, 1, 2, 3] as PlayerId[]) {
-        const prof = parsed.profiles[String(pid)];
-        if (!prof) continue;
-        const b = this.getLocalBucket(pid);
-        b.modes = new Set(Array.isArray(prof.unlikedModes) ? prof.unlikedModes : []);
-        b.maps = new Set(Array.isArray(prof.unlikedMaps) ? prof.unlikedMaps : []);
-        b.cards = new Set(Array.isArray(prof.unlikedCards) ? prof.unlikedCards : []);
-      }
+      if (!parsed || typeof parsed !== 'object') return;
+      const prof = parsed.shared ?? parsed.profiles?.['0'];
+      if (!prof) return;
+      this.localUnliked.modes = new Set(Array.isArray(prof.unlikedModes) ? prof.unlikedModes : []);
+      this.localUnliked.maps = new Set(Array.isArray(prof.unlikedMaps) ? prof.unlikedMaps : []);
+      this.localUnliked.cards = new Set(Array.isArray(prof.unlikedCards) ? prof.unlikedCards : []);
     } catch {
       // Corrupted storage falls back to defaults
     }

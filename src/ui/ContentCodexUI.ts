@@ -13,8 +13,6 @@ import { CodexItemKind } from '../core/CodexPreferences';
 import {
   CHAOS_CATEGORY_COLORS,
   ChaosCategory,
-  PLAYER_PALETTES,
-  PlayerId,
 } from '../core/types';
 import { MatchManager } from '../match/MatchManager';
 import { DioramaPreviewRenderer } from './DioramaPreviewRenderer';
@@ -36,7 +34,8 @@ const CARD_CATEGORIES: Array<'ALL' | ChaosCategory> = [
 
 export class ContentCodexUI {
   private activeTab: CodexTab = 'modes';
-  private activeProfile: PlayerId = 0;
+  private lastRenderedTab: CodexTab | null = null;
+  private savedScrollTop = 0;
   private showLikedOnly = false;
   private cardCategory: 'ALL' | ChaosCategory = 'ALL';
   private dioramaRenderer = new DioramaPreviewRenderer();
@@ -48,15 +47,24 @@ export class ContentCodexUI {
   }
 
   public render(container: HTMLElement): void {
+    const prevScroller = container.querySelector<HTMLElement>('.screen-scroll');
+    const restoreScrollTop =
+      this.lastRenderedTab === this.activeTab
+        ? prevScroller
+          ? prevScroller.scrollTop
+          : this.savedScrollTop
+        : 0;
+    this.savedScrollTop = restoreScrollTop;
+    this.lastRenderedTab = this.activeTab;
     this.dioramaRenderer.unmount();
 
     const reg = this.match.registry;
     const codex = this.match.codex;
     const kind: CodexItemKind = this.activeTab;
 
-    const likedModes = codex.getLikedCount(this.activeProfile, 'modes', reg.getAllModeIds());
-    const likedMaps = codex.getLikedCount(this.activeProfile, 'maps', reg.getAllMapIds());
-    const likedCards = codex.getLikedCount(this.activeProfile, 'cards', reg.getAllCardIds());
+    const likedModes = codex.getLikedCount(0, 'modes', reg.getAllModeIds());
+    const likedMaps = codex.getLikedCount(0, 'maps', reg.getAllMapIds());
+    const likedCards = codex.getLikedCount(0, 'cards', reg.getAllCardIds());
 
     container.innerHTML = `
       <div class="screen screen-scroll">
@@ -78,51 +86,43 @@ export class ContentCodexUI {
                 ${t('codex.cards', { liked: likedCards, total: reg.cards.length })}
               </button>
             </div>
-
-            <div class="codex-profile-bar">
-              <span style="font-size:12px; font-weight:900; color:var(--ink-muted);">${t('codex.profile')}</span>
-              ${PLAYER_PALETTES.map(
-                (p) => `
-                  <button
-                    class="profile-pill ${this.activeProfile === p.id ? 'active' : ''}"
-                    style="background:${p.css};"
-                    data-profile="${p.id}"
-                  >${p.label}</button>
-                `
-              ).join('')}
-            </div>
           </div>
 
-          <div class="codex-header" style="padding:10px 16px;">
-            <div class="codex-filter-bar">
-              <button class="btn btn-sm btn-pink" data-act="like-all">${t('codex.likeAll')}</button>
-              <button class="btn btn-sm btn-white" data-act="clear-tab">${t('codex.clearTab')}</button>
-              <button class="btn btn-sm btn-purple" data-act="copy-all">${t('codex.copyAll')}</button>
-              <button class="btn btn-sm ${this.showLikedOnly ? 'btn-gold' : 'btn-white'}" data-act="toggle-filter">
-                ${this.showLikedOnly ? t('codex.showLiked') : t('codex.showAll')}
-              </button>
+          <div class="codex-header" style="padding:10px 16px; flex-direction:column; align-items:stretch; gap:8px;">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+              <div class="codex-filter-bar">
+                <button class="btn btn-sm btn-green" data-act="like-all">${t('codex.likeAll')}</button>
+                <button class="btn btn-sm btn-white" data-act="clear-tab">${t('codex.clearTab')}</button>
+                <button class="btn btn-sm ${this.showLikedOnly ? 'btn-gold' : 'btn-white'}" data-act="toggle-filter">
+                  ${this.showLikedOnly ? t('codex.showLiked') : t('codex.showAll')}
+                </button>
+              </div>
+
+              ${
+                this.activeTab === 'cards'
+                  ? `<div class="codex-filter-bar">
+                      ${CARD_CATEGORIES.map(
+                        (cat) => `
+                          <button
+                            class="btn btn-sm ${this.cardCategory === cat ? 'btn-dark' : 'btn-white'}"
+                            data-cat="${cat}"
+                          >${localizeCategory(cat)}</button>
+                        `
+                      ).join('')}
+                    </div>`
+                  : ''
+              }
             </div>
 
-            ${
-              this.activeTab === 'cards'
-                ? `<div class="codex-filter-bar">
-                    ${CARD_CATEGORIES.map(
-                      (cat) => `
-                        <button
-                          class="btn btn-sm ${this.cardCategory === cat ? 'btn-dark' : 'btn-white'}"
-                          data-cat="${cat}"
-                        >${localizeCategory(cat)}</button>
-                      `
-                    ).join('')}
-                  </div>`
-                : `<div style="font-size:12px; font-weight:800; color:var(--ink-muted);">
-                    ${
-                      this.activeTab === 'maps'
-                        ? t('codex.mapsHint')
-                        : t('codex.modesHint')
-                    }
-                  </div>`
-            }
+            <div style="font-size:13px; font-weight:700; color:var(--ink-muted); line-height:1.3;">
+              ${
+                this.activeTab === 'maps'
+                  ? t('codex.mapsHint')
+                  : this.activeTab === 'cards'
+                    ? t('codex.cardsHint')
+                    : t('codex.modesHint')
+              }
+            </div>
           </div>
 
           <div class="codex-grid ${this.activeTab === 'maps' ? 'maps-grid' : ''}" id="codex-grid-body">
@@ -135,6 +135,7 @@ export class ContentCodexUI {
     // Wire header actions
     container.querySelector('[data-act="back"]')?.addEventListener('click', () => {
       this.match.audio.playUiClick();
+      this.savedScrollTop = 0;
       this.unmount();
       this.match.goToMainMenu();
     });
@@ -147,17 +148,9 @@ export class ContentCodexUI {
       });
     });
 
-    container.querySelectorAll<HTMLElement>('[data-profile]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.match.audio.playUiClick();
-        this.activeProfile = Number(btn.dataset.profile) as PlayerId;
-        this.render(container);
-      });
-    });
-
     container.querySelector('[data-act="like-all"]')?.addEventListener('click', () => {
       this.match.audio.playUiClick();
-      codex.likeAll(this.activeProfile, kind);
+      codex.likeAll(0, kind);
       this.render(container);
     });
 
@@ -169,13 +162,7 @@ export class ContentCodexUI {
           : kind === 'maps'
             ? reg.getAllMapIds()
             : reg.getAllCardIds();
-      codex.clearTab(this.activeProfile, kind, allIds);
-      this.render(container);
-    });
-
-    container.querySelector('[data-act="copy-all"]')?.addEventListener('click', () => {
-      this.match.audio.playCardReveal();
-      codex.copyProfileToAll(this.activeProfile);
+      codex.clearTab(0, kind, allIds);
       this.render(container);
     });
 
@@ -198,32 +185,40 @@ export class ContentCodexUI {
       btn.addEventListener('click', () => {
         const id = btn.dataset.toggleLike!;
         this.match.audio.playUiClick();
-        codex.toggleLiked(this.activeProfile, kind, id);
+        codex.toggleLiked(0, kind, id);
         this.render(container);
       });
     });
 
+    const captureScrollBeforeTest = () => {
+      const scroller = container.querySelector<HTMLElement>('.screen-scroll');
+      this.savedScrollTop = scroller ? scroller.scrollTop : 0;
+    };
+
     container.querySelectorAll<HTMLElement>('[data-try-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        captureScrollBeforeTest();
         this.match.audio.playCardReveal();
         this.unmount();
-        this.match.launchSandbox(btn.dataset.tryMode!, 'floating_courtyard', []);
+        this.match.launchSandbox(btn.dataset.tryMode!, 'floating_courtyard', [], true);
       });
     });
 
     container.querySelectorAll<HTMLElement>('[data-try-map]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        captureScrollBeforeTest();
         this.match.audio.playCardReveal();
         this.unmount();
-        this.match.launchSandbox('sumo_knockout', btn.dataset.tryMap!, []);
+        this.match.launchSandbox('sumo_knockout', btn.dataset.tryMap!, [], true);
       });
     });
 
     container.querySelectorAll<HTMLElement>('[data-try-card]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        captureScrollBeforeTest();
         this.match.audio.playCardReveal();
         this.unmount();
-        this.match.launchSandbox('sumo_knockout', 'floating_courtyard', [btn.dataset.tryCard!]);
+        this.match.launchSandbox('sumo_knockout', 'floating_courtyard', [btn.dataset.tryCard!], true);
       });
     });
 
@@ -236,6 +231,16 @@ export class ContentCodexUI {
       });
       this.dioramaRenderer.mount(previewEntries);
     }
+
+    if (restoreScrollTop > 0) {
+      const nextScroller = container.querySelector<HTMLElement>('.screen-scroll');
+      if (nextScroller) {
+        nextScroller.scrollTop = restoreScrollTop;
+        requestAnimationFrame(() => {
+          nextScroller.scrollTop = restoreScrollTop;
+        });
+      }
+    }
   }
 
   private renderGridBody(): string {
@@ -244,12 +249,12 @@ export class ContentCodexUI {
 
     if (this.activeTab === 'modes') {
       const list = reg.modes.filter(
-        (m) => !this.showLikedOnly || codex.isLiked(this.activeProfile, 'modes', m.id)
+        (m) => !this.showLikedOnly || codex.isLiked(0, 'modes', m.id)
       );
       const isEn = getLanguage() === 'en';
       return list
         .map((m) => {
-          const liked = codex.isLiked(this.activeProfile, 'modes', m.id);
+          const liked = codex.isLiked(0, 'modes', m.id);
           const actionText = m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump');
           return `
             <div class="showcase-card ${liked ? '' : 'unliked'}">
@@ -267,7 +272,7 @@ export class ContentCodexUI {
                 <button class="like-toggle ${liked ? 'liked' : 'off'}" data-toggle-like="${m.id}">
                   ${liked ? t('codex.liked') : t('codex.off')}
                 </button>
-                <button class="btn btn-sm btn-green" data-try-mode="${m.id}">${t('codex.tryMode')}</button>
+                <button class="btn btn-sm btn-gold" data-try-mode="${m.id}">${t('codex.tryMode')}</button>
               </div>
             </div>
           `;
@@ -277,24 +282,21 @@ export class ContentCodexUI {
 
     if (this.activeTab === 'maps') {
       const list = reg.maps.filter(
-        (m) => !this.showLikedOnly || codex.isLiked(this.activeProfile, 'maps', m.id)
+        (m) => !this.showLikedOnly || codex.isLiked(0, 'maps', m.id)
       );
       return list
         .map((m) => {
-          const liked = codex.isLiked(this.activeProfile, 'maps', m.id);
+          const liked = codex.isLiked(0, 'maps', m.id);
           return `
             <div class="showcase-card ${liked ? '' : 'unliked'}">
               <div class="diorama-viewport" data-diorama-map="${m.id}"></div>
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                <h3 class="card-title">${localizeMapName(m)}</h3>
-                <span class="mini-pill" style="background:${m.accentColor}; color:#fff;">3D</span>
-              </div>
+              <h3 class="card-title">${localizeMapName(m)}</h3>
               <p class="card-desc">${localizeMapDesc(m)}</p>
               <div class="card-actions-row">
                 <button class="like-toggle ${liked ? 'liked' : 'off'}" data-toggle-like="${m.id}">
                   ${liked ? t('codex.liked') : t('codex.off')}
                 </button>
-                <button class="btn btn-sm btn-cyan" data-try-map="${m.id}">${t('codex.tryMap')}</button>
+                <button class="btn btn-sm btn-gold" data-try-map="${m.id}">${t('codex.tryMap')}</button>
               </div>
             </div>
           `;
@@ -305,13 +307,13 @@ export class ContentCodexUI {
     // Chaos Cards (40)
     const list = reg.cards.filter((c) => {
       if (this.cardCategory !== 'ALL' && c.category !== this.cardCategory) return false;
-      if (this.showLikedOnly && !codex.isLiked(this.activeProfile, 'cards', c.id)) return false;
+      if (this.showLikedOnly && !codex.isLiked(0, 'cards', c.id)) return false;
       return true;
     });
 
     return list
       .map((c) => {
-        const liked = codex.isLiked(this.activeProfile, 'cards', c.id);
+        const liked = codex.isLiked(0, 'cards', c.id);
         const catStyle = CHAOS_CATEGORY_COLORS[c.category];
         const num = `#${String(c.number).padStart(2, '0')}`;
         return `
