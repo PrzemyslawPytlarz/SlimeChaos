@@ -18,6 +18,7 @@ import { getModeIconSvg } from './icons';
 export class ModeVoteUI {
   private cursors: Map<PlayerId, number> = new Map();
   private mouseVoterId: PlayerId = 0;
+  private scrollTop = 0;
 
   constructor(private readonly match: MatchManager) {}
 
@@ -25,6 +26,7 @@ export class ModeVoteUI {
     // Keep cursors empty until a player explicitly navigates with keyboard/gamepad
     // so card #1 never displays a misleading "P1" badge before anyone votes!
     this.cursors.clear();
+    this.scrollTop = 0;
     const activeSlots = this.match.getActiveSlots();
     const firstHuman =
       activeSlots.find((s) => s.input !== 'bot' && s.input !== 'remote') ??
@@ -131,8 +133,13 @@ export class ModeVoteUI {
       (s) => s.input !== 'bot' && s.input !== 'remote' && !pool.isPlayerDone(s.id)
     );
 
+    const prevScroll = container.querySelector<HTMLElement>('[data-vote-scroll]')?.scrollTop;
+    if (prevScroll !== undefined) {
+      this.scrollTop = prevScroll;
+    }
+
     container.innerHTML = `
-      <div class="screen screen-scroll">
+      <div class="screen screen-scroll" data-vote-scroll>
         <div class="vote-shell">
           <div class="codex-header">
             <div style="display:flex; align-items:center; gap:12px;">
@@ -273,6 +280,18 @@ export class ModeVoteUI {
         </div>
       </div>
     `;
+
+    const scrollEl = container.querySelector<HTMLElement>('[data-vote-scroll]');
+    if (scrollEl) {
+      scrollEl.scrollTop = this.scrollTop;
+      scrollEl.addEventListener(
+        'scroll',
+        () => {
+          this.scrollTop = scrollEl.scrollTop;
+        },
+        { passive: true }
+      );
+    }
 
     container.querySelectorAll<HTMLElement>('[data-select-voter]').forEach((btn) => {
       btn.addEventListener('click', () => {

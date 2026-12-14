@@ -68,6 +68,7 @@ export class RemoteGameUI {
   private hatScrollTop = 0;
   private eyeScrollTop = 0;
   private colorScrollTop = 0;
+  private voteScrollTop = 0;
   private confirmLeave = false;
   private nearStation: LobbyStationId | null = null;
   private lastContainer: HTMLElement | null = null;
@@ -88,6 +89,7 @@ export class RemoteGameUI {
     this.absorbStates = [];
     this.absorbElapsed = 0;
     this.openLobbyModal = 'none';
+    this.voteScrollTop = 0;
     this.confirmLeave = false;
     this.nearStation = null;
     this.wardrobe3D.unmount();
@@ -236,6 +238,9 @@ export class RemoteGameUI {
 
     if (roomState.phase !== 'ROUND_END') {
       this.absorbStates = [];
+    }
+    if (roomState.phase !== 'MODE_VOTE') {
+      this.voteScrollTop = 0;
     }
 
     if (roomState.phase === 'LOBBY') {
@@ -765,8 +770,13 @@ export class RemoteGameUI {
     if (key === this.lastMarkupKey) return;
     this.lastMarkupKey = key;
 
+    const prevVoteScroll = container.querySelector<HTMLElement>('[data-remote-vote-scroll]')?.scrollTop;
+    if (prevVoteScroll !== undefined) {
+      this.voteScrollTop = prevVoteScroll;
+    }
+
     container.innerHTML = `
-      <div class="screen screen-scroll">
+      <div class="screen screen-scroll" data-remote-vote-scroll>
         <div class="vote-shell">
           <div class="codex-header">
             <div>
@@ -894,6 +904,18 @@ export class RemoteGameUI {
         </div>
       </div>
     `;
+
+    const voteScrollEl = container.querySelector<HTMLElement>('[data-remote-vote-scroll]');
+    if (voteScrollEl) {
+      voteScrollEl.scrollTop = this.voteScrollTop;
+      voteScrollEl.addEventListener(
+        'scroll',
+        () => {
+          this.voteScrollTop = voteScrollEl.scrollTop;
+        },
+        { passive: true }
+      );
+    }
 
     const submitRemoteEntry = (entry: string) => {
       if (!entry || remaining <= 0) return;

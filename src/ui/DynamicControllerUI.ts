@@ -51,6 +51,7 @@ export class DynamicControllerUI {
   private eyeScrollTop = 0;
   private colorScrollTop = 0;
   private wardrobeShellScrollTop = 0;
+  private voteScrollTop = 0;
   private menuOpen = false;
   private confirmDisconnect = false;
   private menuHost: HTMLElement | null = null;
@@ -178,6 +179,8 @@ export class DynamicControllerUI {
     this.lobbyWardrobeOpen = false;
     this.menuOpen = false;
     this.confirmDisconnect = false;
+    this.wardrobeShellScrollTop = 0;
+    this.voteScrollTop = 0;
     this.currentState = null;
     this.wardrobe3D.unmount();
     this.unmountCornerMenuOverlay();
@@ -680,6 +683,9 @@ export class DynamicControllerUI {
 
     // 4. MODE VOTE (Matches PC Mode Vote tiles: colored voter dots for every vote, icon, action pill, Shared Pool)
     this.wardrobe3D.unmount();
+    if (st.phase !== 'MODE_VOTE') {
+      this.voteScrollTop = 0;
+    }
     if (st.phase === 'MODE_VOTE') {
       const dotsByMode = st.voteDotsByMode ?? {};
       const activeTeamCount = st.activeTeamCount ?? null;
@@ -687,11 +693,16 @@ export class DynamicControllerUI {
       if (key === this.lastScreenKey) return;
       this.lastScreenKey = key;
 
+      const prevVoteScroll = container.querySelector<HTMLElement>('[data-ctrl-vote-scroll]')?.scrollTop;
+      if (prevVoteScroll !== undefined) {
+        this.voteScrollTop = prevVoteScroll;
+      }
+
       const likedSet = new Set(st.likedModeIds);
       const locked = st.voteRemaining === 0;
 
       container.innerHTML = `
-        <div class="ctrl-shell ctrl-scroll">
+        <div class="ctrl-shell ctrl-scroll" data-ctrl-vote-scroll>
           <div class="ctrl-player-banner ctrl-draft-sticky-header" style="background:${pal.css};">
             <span>${t('vote.title')} · ${escapeHtml(st.playerName)}</span>
             <div style="display:flex; align-items:center; gap:6px;">
@@ -727,7 +738,10 @@ export class DynamicControllerUI {
                 const teamColors = dotsByMode[teamEntryId] ?? [];
                 if (canTeam) {
                   return `
-                    <div class="vote-tile ctrl-vote-tile has-team-choice ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}">
+                    <div
+                      class="vote-tile ctrl-vote-tile has-team-choice ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}"
+                      ${!blocked && !locked ? `data-ctrl-vote-card="${m.id}"` : ''}
+                    >
                       <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor}; color:#fff;">
                         ${getModeIconSvg(m.id)}
                       </div>
@@ -800,9 +814,31 @@ export class DynamicControllerUI {
         </div>
       `;
 
+      const voteScrollEl = container.querySelector<HTMLElement>('[data-ctrl-vote-scroll]');
+      if (voteScrollEl) {
+        voteScrollEl.scrollTop = this.voteScrollTop;
+        voteScrollEl.addEventListener(
+          'scroll',
+          () => {
+            this.voteScrollTop = voteScrollEl.scrollTop;
+          },
+          { passive: true }
+        );
+      }
+
       container.querySelectorAll<HTMLButtonElement>('[data-ctrl-vote]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
           const modeId = btn.dataset.ctrlVote;
+          if (modeId && !locked) {
+            this.vibrate(20);
+            this.netClient.sendVotePick(modeId);
+          }
+        });
+      });
+      container.querySelectorAll<HTMLElement>('[data-ctrl-vote-card]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const modeId = card.dataset.ctrlVoteCard;
           if (modeId && !locked) {
             this.vibrate(20);
             this.netClient.sendVotePick(modeId);
