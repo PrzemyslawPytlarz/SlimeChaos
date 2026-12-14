@@ -39,4 +39,5 @@ This project uses the following open-source libraries (see [THIRD_PARTY_LICENSES
 - **Vite** by Evan You & Vite Contributors — licensed under the [MIT License](https://opensource.org/licenses/MIT)
 
 ## GitHub Pages Deployment
-Build with your repository base path (`VITE_BASE_PATH=/FriendsPartyGame/ npm run build`). Vite automatically generates static route folders (`/host/`, `/game/`, `/join/`, `/controller/`, `/codex/`) and a `dist/404.html` SPA fallback so all deep links work on free GitHub Pages hosting.
+- **Automatic deploy:** Pushing to `main` runs [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml), which executes tests, builds `dist/`, and publishes to GitHub Pages (in repository Settings -> Pages, select **Source: GitHub Actions**).
+- **Zero-config base path:** `npm run build` produces a portable relative build (`base: './'`) with automatic runtime base-path detection in `AppRouter`, static route stubs (`/host/`, `/game/`, `/join/`, `/controller/`, `/codex/`, `/lobby/`), `dist/404.html`, and `dist/.nojekyll` — so the exact same build works automatically both at root domains (`https://example.com/` or `https://<user>.github.io/`) and project subpaths (`https://<user>.github.io/FriendsPartyGame/`) without setting `VITE_BASE_PATH` (explicit `VITE_BASE_PATH` is still supported if needed).

@@ -10,7 +10,7 @@ import {
   getSavedHostNickname,
   saveHostNickname,
 } from '../src/core/MatchSettings';
-import { buildRoutePath, parseRoutePath } from '../src/core/Router';
+import { AppRouter, buildRoutePath, detectRuntimeBasePath, parseRoutePath } from '../src/core/Router';
 import { getNearestLobbyStation, LOBBY_STATIONS } from '../src/match/LobbyWorld';
 import { MatchManager } from '../src/match/MatchManager';
 import { FIXED_PHYSICS_DT, RoundController } from '../src/match/RoundController';
@@ -190,6 +190,78 @@ describe('URL Router, GitHub Pages Subpaths & Offline QR Generator', () => {
       '/FriendsPartyGame/controller/K7XM'
     );
     expect(buildRoutePath({ page: 'game', roomCode: 'K7XM' }, '/')).toBe('/game/K7XM');
+  });
+
+  it('auto-detects runtime base path for portable ./ builds on root domains and subpaths', () => {
+    // 1. Explicit absolute base paths are preserved verbatim
+    expect(detectRuntimeBasePath('/', 'https://example.com/assets/index-abc.js', '/')).toBe('/');
+    expect(
+      detectRuntimeBasePath(
+        '/FriendsPartyGame/',
+        'https://user.github.io/FriendsPartyGame/assets/index-abc.js',
+        '/FriendsPartyGame/lobby'
+      )
+    ).toBe('/FriendsPartyGame/');
+
+    // 2. Portable relative build ('./') resolves via loaded Vite bundle script URL
+    expect(
+      detectRuntimeBasePath('./', 'https://user.github.io/FriendsPartyGame/assets/index-abc.js', '/FriendsPartyGame/')
+    ).toBe('/FriendsPartyGame/');
+    expect(
+      detectRuntimeBasePath('./', 'https://slimechaos.example.com/assets/index-abc.js', '/game/K7XM')
+    ).toBe('/');
+    expect(
+      detectRuntimeBasePath('./', 'https://user.github.io/org/sub/FriendsPartyGame/assets/main.js', '/org/sub/FriendsPartyGame/lobby')
+    ).toBe('/org/sub/FriendsPartyGame/');
+
+    // 3. Fallback heuristic via pathname when bundle URL has no /assets/ segment
+    expect(detectRuntimeBasePath('./', '', '/FriendsPartyGame/controller/K7XM')).toBe('/FriendsPartyGame/');
+    expect(detectRuntimeBasePath('./', '', '/FriendsPartyGame/')).toBe('/FriendsPartyGame/');
+    expect(detectRuntimeBasePath('./', '', '/controller/K7XM')).toBe('/');
+    expect(detectRuntimeBasePath('./', '', '/')).toBe('/');
+
+    // 4. AppRouter restores clean URL from ?__spa_redirect fallback when sessionStorage is empty
+    const prevWindow = globalThis.window;
+    let currentPath = '/FriendsPartyGame/';
+    let currentSearch = '?__spa_redirect=%2FFriendsPartyGame%2Fcontroller%2FK7XM';
+    (globalThis as unknown as { window?: unknown }).window = {
+      location: {
+        origin: 'https://user.github.io',
+        get pathname() {
+          return currentPath;
+        },
+        get search() {
+          return currentSearch;
+        },
+      },
+      history: {
+        replaceState: (_s: unknown, _t: string, url: string) => {
+          const [p, q] = url.split('?');
+          currentPath = p;
+          currentSearch = q ? `?${q}` : '';
+        },
+        pushState: (_s: unknown, _t: string, url: string) => {
+          currentPath = url;
+          currentSearch = '';
+        },
+      },
+      sessionStorage: {
+        getItem: () => null,
+        removeItem: () => {},
+      },
+      addEventListener: () => {},
+    };
+    try {
+      const router = new AppRouter('/FriendsPartyGame/');
+      const initial = router.init();
+      expect(initial).toEqual({ page: 'controller', roomCode: 'K7XM' });
+      expect(currentPath).toBe('/FriendsPartyGame/controller/K7XM');
+      expect(router.buildAbsoluteUrl({ page: 'game', roomCode: 'ABCD' })).toBe(
+        'https://user.github.io/FriendsPartyGame/game/ABCD'
+      );
+    } finally {
+      (globalThis as unknown as { window?: unknown }).window = prevWindow;
+    }
   });
 
   it('generates valid offline ISO QR code matrices and SVGs for short and long controller URLs', () => {
