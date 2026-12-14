@@ -45,7 +45,7 @@ export class HotPotatoMode extends BaseGameMode {
   };
 
   private holderId: PlayerId | null = null;
-  private fuseTimer = 7.0;
+  private fuseTimer = 9.5;
   private passCooldown = 0;
   private tickAccum = 0;
 
@@ -68,7 +68,7 @@ export class HotPotatoMode extends BaseGameMode {
     }
     const chosen = alive[Math.floor(Math.random() * alive.length)];
     this.holderId = chosen.id;
-    this.fuseTimer = 6.5;
+    this.fuseTimer = 9.5;
     this.tickAccum = 0;
     chosen.setHatType('bomb');
     ctx.modeData.bombHolderId = chosen.id;
@@ -90,11 +90,11 @@ export class HotPotatoMode extends BaseGameMode {
     this.fuseTimer -= dt;
     holder.setOverheadTag(`BOMB ${Math.max(0, this.fuseTimer).toFixed(1)}s`);
 
-    const tickInterval = this.fuseTimer < 2.0 ? 0.16 : this.fuseTimer < 4.0 ? 0.32 : 0.55;
+    const tickInterval = this.fuseTimer < 2.5 ? 0.18 : this.fuseTimer < 5.0 ? 0.36 : 0.62;
     this.tickAccum += dt;
     if (this.tickAccum >= tickInterval) {
       this.tickAccum = 0;
-      ctx.audio.playTick(this.fuseTimer < 2.2);
+      ctx.audio.playTick(this.fuseTimer < 2.5);
     }
 
     if (this.fuseTimer <= 0) {
@@ -122,8 +122,8 @@ export class HotPotatoMode extends BaseGameMode {
     from.setOverheadTag(null);
     to.setHatType('bomb');
     this.holderId = to.id;
-    this.passCooldown = 0.48;
-    this.fuseTimer = Math.max(this.fuseTimer, 1.8);
+    this.passCooldown = 0.65;
+    this.fuseTimer = Math.min(12.0, this.fuseTimer + 3.0);
     ctx.modeData.bombHolderId = to.id;
     ctx.setModeStatus(`BOMB: ${to.name}`);
     ctx.audio.playTick(true);
@@ -275,7 +275,7 @@ export class VampireArenaMode extends BaseGameMode {
     }
 
     for (const p of ctx.getAlivePlayers()) {
-      p.health = Math.max(0, p.health - 6.0 * dt);
+      p.health = Math.max(0, p.health - 4.2 * dt);
       p.score = p.health;
       p.setOverheadTag(`${Math.ceil(p.health)} HP`);
       if (p.health <= 0) {
@@ -300,7 +300,7 @@ export class VampireArenaMode extends BaseGameMode {
     attacker.health = Math.min(100, attacker.health + steal * 0.9);
     victim.score = victim.health;
     attacker.score = attacker.health;
-    this.biteCooldowns.set(key, 0.65);
+    this.biteCooldowns.set(key, 0.85);
     ctx.audio.playBump();
     ctx.setModeStatus(`${attacker.name} BIT ${victim.name}`);
     if (victim.health <= 0) {

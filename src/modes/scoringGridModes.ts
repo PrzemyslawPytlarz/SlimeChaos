@@ -25,7 +25,7 @@ export class CrumbleChaosMode extends BaseGameMode {
   }
 
   public onFixedUpdate(ctx: RoundContext): void {
-    if (ctx.elapsed < 0.7) return;
+    if (ctx.elapsed < 1.1) return;
     for (const p of ctx.getAlivePlayers()) {
       if (!p.isGrounded) continue;
       const pos = p.getPosition();
@@ -84,7 +84,7 @@ export class ColorDropMode extends BaseGameMode {
   };
 
   private phase: 'announce' | 'dropped' = 'announce';
-  private timer = 3.6;
+  private timer = 4.5;
   private wave = 0;
   private safeColorIndex = 0;
 
@@ -97,7 +97,7 @@ export class ColorDropMode extends BaseGameMode {
   private pickNextColor(ctx: RoundContext): void {
     this.wave++;
     this.phase = 'announce';
-    this.timer = Math.max(1.75, 3.6 - (this.wave - 1) * 0.25);
+    this.timer = Math.max(2.4, 4.5 - (this.wave - 1) * 0.25);
     this.safeColorIndex = Math.floor(Math.random() * COLOR_DROP_COLORS.length);
     const chosen = COLOR_DROP_COLORS[this.safeColorIndex];
     ctx.modeData.safeColorIndex = this.safeColorIndex;
@@ -114,7 +114,7 @@ export class ColorDropMode extends BaseGameMode {
       ctx.setModeStatus(`${chosen.name} (${Math.max(0, this.timer).toFixed(1)}s)`);
       if (this.timer <= 0) {
         this.phase = 'dropped';
-        this.timer = 2.1;
+        this.timer = 2.4;
         ctx.arena.dropNonMatchingColorTiles(this.safeColorIndex);
         ctx.audio.playStomp();
         ctx.addCameraTrauma(0.38);
@@ -194,7 +194,7 @@ export class CrownHoarderMode extends BaseGameMode {
     this.holderId = p.id;
     ctx.modeData.crownHolderId = p.id;
     p.setHatType('crown');
-    this.stealCooldown = 0.55;
+    this.stealCooldown = 0.85;
     ctx.audio.playCoin();
     ctx.setModeStatus(`CROWN: ${p.name}`);
   }
@@ -385,7 +385,7 @@ export class HillKingMode extends BaseGameMode {
   private hillX = 0;
   private hillZ = 0;
   private hillRadius = 2.65;
-  private relocateTimer = 8.0;
+  private relocateTimer = 11.0;
   private hillMesh: THREE.Group | null = null;
 
   public onStart(ctx: RoundContext): void {
@@ -428,7 +428,7 @@ export class HillKingMode extends BaseGameMode {
   }
 
   private relocateHill(ctx: RoundContext, centerFirst = false): void {
-    this.relocateTimer = 8.0;
+    this.relocateTimer = 11.0;
     if (centerFirst) {
       this.hillX = 0;
       this.hillZ = 0;

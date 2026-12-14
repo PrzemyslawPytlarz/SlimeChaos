@@ -5,9 +5,9 @@ import { PlayerInputFrame } from '../player/InputProvider';
 import { BaseGameMode, ModeEndCheck, ModeMetadata } from './BaseGameMode';
 
 // 9. Laser Commander [Action: FIRE (Pilot) / BLINK (Runners)]
-const LC_AUTO_FIRE_SECONDS = 3.4;
-const LC_EARLY_FIRE_LOCK = 0.55;
-const LC_CHARGE_DURATION = 0.45;
+const LC_AUTO_FIRE_SECONDS = 3.45;
+const LC_EARLY_FIRE_LOCK = 0.65;
+const LC_CHARGE_DURATION = 0.62;
 const LC_FIRE_DURATION = 0.38;
 const LC_BLAST_RADIUS = 1.32;
 
@@ -470,7 +470,7 @@ export class LaserDiscoMode extends BaseGameMode {
     this.angle = 0;
     this.blinkGrace.clear();
     ctx.modeData.discoAngle = 0;
-    ctx.modeData.discoSpeed = 0.65;
+    ctx.modeData.discoSpeed = 0.52;
 
     this.discoGroup = new THREE.Group();
     const hub = new THREE.Mesh(
@@ -521,7 +521,7 @@ export class LaserDiscoMode extends BaseGameMode {
   }
 
   public onFixedUpdate(ctx: RoundContext, dt: number): void {
-    const angularSpeed = 0.65 + Math.min(1.85, ctx.elapsed * 0.048);
+    const angularSpeed = 0.52 + Math.min(1.33, ctx.elapsed * 0.032);
     this.angle += angularSpeed * dt;
     ctx.modeData.discoAngle = this.angle;
     ctx.modeData.discoSpeed = angularSpeed;
@@ -534,7 +534,7 @@ export class LaserDiscoMode extends BaseGameMode {
       else this.blinkGrace.set(pid, t - dt);
     }
 
-    if (ctx.elapsed < 1.5) return;
+    if (ctx.elapsed < 2.0) return;
 
     // Exact inverse of Three.js rotation.y = +angle (world -> disco local frame)
     const c = Math.cos(this.angle);
@@ -613,18 +613,18 @@ export class MeteorShowerMode extends BaseGameMode {
     create: () => new MeteorShowerMode(),
   };
 
-  private spawnTimer = 0.6;
+  private spawnTimer = 1.0;
 
   public onStart(ctx: RoundContext): void {
     super.onStart(ctx);
-    this.spawnTimer = 0.6;
+    this.spawnTimer = 1.0;
     ctx.setModeStatus(null);
   }
 
   public onFixedUpdate(ctx: RoundContext, dt: number): void {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      const interval = Math.max(0.32, 1.15 - ctx.elapsed * 0.022);
+      const interval = Math.max(0.58, 1.55 - ctx.elapsed * 0.018);
       this.spawnTimer = interval;
       const spread = ctx.arena.halfExtent - 0.8;
       // Aim 50% near a random alive player, 50% random spot
@@ -636,12 +636,12 @@ export class MeteorShowerMode extends BaseGameMode {
         tx = target.x + (Math.random() - 0.5) * 2.4;
         tz = target.z + (Math.random() - 0.5) * 2.4;
       }
-      ctx.entities.spawnMeteor(tx, tz, 1.35);
+      ctx.entities.spawnMeteor(tx, tz, 1.95);
     }
   }
 
   public onPlayerAction(ctx: RoundContext, player: PlayerRuntimeView): boolean {
-    player.shieldTimer = 1.35;
+    player.shieldTimer = 1.6;
     ctx.audio.playShield();
     player.triggerSquash(-0.2);
     return true;
@@ -664,12 +664,12 @@ export class FloorIsLavaMode extends BaseGameMode {
   };
 
   private phase: 'safe' | 'warning' | 'lava' = 'safe';
-  private phaseTimer = 3.2;
+  private phaseTimer = 4.2;
 
   public onStart(ctx: RoundContext): void {
     super.onStart(ctx);
     this.phase = 'safe';
-    this.phaseTimer = 3.2;
+    this.phaseTimer = 4.2;
     ctx.arena.setLavaHeight(-1.2, false);
     ctx.modeData.lavaWarning = false;
     ctx.modeData.lavaActive = false;
@@ -684,18 +684,18 @@ export class FloorIsLavaMode extends BaseGameMode {
       ctx.modeData.lavaActive = false;
       if (this.phaseTimer <= 0) {
         this.phase = 'warning';
-        this.phaseTimer = 2.4;
+        this.phaseTimer = 3.2;
         ctx.audio.playWarning();
         ctx.setModeStatus('LAVA SOON!');
       }
     } else if (this.phase === 'warning') {
-      const progress = 1 - Math.max(0, this.phaseTimer / 2.4);
+      const progress = 1 - Math.max(0, this.phaseTimer / 3.2);
       ctx.arena.setLavaHeight(-0.6 + progress * 0.72, true);
       ctx.modeData.lavaWarning = true;
       ctx.modeData.lavaActive = false;
       if (this.phaseTimer <= 0) {
         this.phase = 'lava';
-        this.phaseTimer = 3.3;
+        this.phaseTimer = 3.8;
         ctx.audio.playExplosion();
         ctx.addCameraTrauma(0.4);
         ctx.setModeStatus('LAVA!');
@@ -714,7 +714,7 @@ export class FloorIsLavaMode extends BaseGameMode {
       }
       if (this.phaseTimer <= 0) {
         this.phase = 'safe';
-        this.phaseTimer = 3.0;
+        this.phaseTimer = 4.0;
         ctx.arena.setLavaHeight(-1.2, false);
         ctx.setModeStatus('SAFE');
       }
@@ -786,7 +786,7 @@ export class RedLightGreenLightMode extends BaseGameMode {
   };
 
   private state: 'green' | 'yellow' | 'red' = 'green';
-  private stateTimer = 3.2;
+  private stateTimer = 3.6;
   private redGrace = 0;
   private eyeGroup: THREE.Group | null = null;
   private irisMat: THREE.MeshStandardMaterial | null = null;
@@ -795,7 +795,7 @@ export class RedLightGreenLightMode extends BaseGameMode {
   public onStart(ctx: RoundContext): void {
     super.onStart(ctx);
     this.state = 'green';
-    this.stateTimer = 3.2;
+    this.stateTimer = 3.6;
     this.redGrace = 0;
     ctx.modeData.lightState = 'green';
 
@@ -834,15 +834,15 @@ export class RedLightGreenLightMode extends BaseGameMode {
 
     if (this.state === 'green' && this.stateTimer <= 0) {
       this.state = 'yellow';
-      this.stateTimer = 1.05;
+      this.stateTimer = 1.35;
       ctx.modeData.lightState = 'yellow';
       this.setEyeColor(0xffc312);
       ctx.audio.playWarning();
       ctx.setModeStatus('YELLOW');
     } else if (this.state === 'yellow' && this.stateTimer <= 0) {
       this.state = 'red';
-      this.stateTimer = 2.1 + Math.random() * 1.1;
-      this.redGrace = 0.28;
+      this.stateTimer = 2.2 + Math.random() * 1.2;
+      this.redGrace = 0.42;
       ctx.modeData.lightState = 'red';
       this.setEyeColor(0xff2e55);
       ctx.audio.playTick(true);
@@ -861,7 +861,7 @@ export class RedLightGreenLightMode extends BaseGameMode {
       }
       if (this.stateTimer <= 0) {
         this.state = 'green';
-        this.stateTimer = 2.4 + Math.random() * 1.6;
+        this.stateTimer = 2.8 + Math.random() * 1.8;
         ctx.modeData.lightState = 'green';
         this.setEyeColor(0x2ed573);
         ctx.audio.playUiClick();
@@ -911,18 +911,18 @@ export class FallingBlocksMode extends BaseGameMode {
     create: () => new FallingBlocksMode(),
   };
 
-  private spawnTimer = 0.8;
+  private spawnTimer = 1.2;
 
   public onStart(ctx: RoundContext): void {
     super.onStart(ctx);
-    this.spawnTimer = 0.8;
+    this.spawnTimer = 1.2;
     ctx.setModeStatus(null);
   }
 
   public onFixedUpdate(ctx: RoundContext, dt: number): void {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = Math.max(0.75, 1.75 - ctx.elapsed * 0.025);
+      this.spawnTimer = Math.max(1.05, 2.2 - ctx.elapsed * 0.02);
       const spread = ctx.arena.halfExtent - 2.0;
       const x = Math.round(((Math.random() - 0.5) * 2 * spread) / 1.5) * 1.5;
       const z = Math.round(((Math.random() - 0.5) * 2 * spread) / 1.5) * 1.5;

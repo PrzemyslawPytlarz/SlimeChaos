@@ -553,8 +553,8 @@ export class ArenaEntities implements ArenaEntitiesView {
       h: height,
       d: depth,
       colorHex,
-      timer: 1.3,
-      duration: 1.3,
+      timer: 1.85,
+      duration: 1.85,
       landed: false,
     });
   }

@@ -230,7 +230,7 @@ export class KingOfTheRingMode extends BaseGameMode {
   }
 
   public onFixedUpdate(ctx: RoundContext, dt: number): void {
-    const progress = Math.min(1, ctx.elapsed / Math.max(10, ctx.roundDuration * 0.85));
+    const progress = Math.min(1, ctx.elapsed / Math.max(12, ctx.roundDuration * 0.9));
     const minRadius = 1.85;
     this.ringRadius = Math.max(minRadius, this.startRadius - progress * (this.startRadius - minRadius));
     ctx.modeData.ringRadius = this.ringRadius;
@@ -245,8 +245,8 @@ export class KingOfTheRingMode extends BaseGameMode {
       if (d > this.ringRadius) {
         const nextT = (this.outsideTime.get(p.id) ?? 0) + dt;
         this.outsideTime.set(p.id, nextT);
-        p.setOverheadTag(`STORM ${(Math.max(0, 1.5 - nextT)).toFixed(1)}s`);
-        if (nextT >= 1.5) {
+        p.setOverheadTag(`STORM ${(Math.max(0, 2.5 - nextT)).toFixed(1)}s`);
+        if (nextT >= 2.5) {
           ctx.eliminatePlayer(p.id, null, 'Storm Zone');
         }
       } else {

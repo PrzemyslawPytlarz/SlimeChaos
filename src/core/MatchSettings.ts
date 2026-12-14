@@ -19,7 +19,7 @@ export interface MatchSettings {
   players: PlayerSlotConfig[];
   picksPerPlayer: number; // 1..12 (default 2)
   cleanFirstRound: boolean; // default true
-  roundTimerSeconds: number; // 10..180 (default 40)
+  roundTimerSeconds: number; // 10..180 (default 55)
   cardsPerDraft: number; // 2..10 (default 5)
   playerJumps: number; // 1..5 (default 2 = double jump)
   conflictPolicy: ConflictPolicy; // 'BLOCK' | 'REPLACE'
@@ -203,7 +203,7 @@ export function createDefaultMatchSettings(): MatchSettings {
     players,
     picksPerPlayer: 2,
     cleanFirstRound: true,
-    roundTimerSeconds: 40,
+    roundTimerSeconds: 55,
     cardsPerDraft: 5,
     playerJumps: 2,
     conflictPolicy: 'BLOCK',
@@ -322,7 +322,7 @@ export const MATCH_PRESETS: readonly MatchPresetDef[] = [
     rules: {
       picksPerPlayer: 1,
       cleanFirstRound: true,
-      roundTimerSeconds: 30,
+      roundTimerSeconds: 40,
       cardsPerDraft: 5,
       playerJumps: 2,
       conflictPolicy: 'BLOCK',
@@ -335,7 +335,7 @@ export const MATCH_PRESETS: readonly MatchPresetDef[] = [
     rules: {
       picksPerPlayer: 2,
       cleanFirstRound: true,
-      roundTimerSeconds: 40,
+      roundTimerSeconds: 55,
       cardsPerDraft: 5,
       playerJumps: 2,
       conflictPolicy: 'BLOCK',
@@ -348,7 +348,7 @@ export const MATCH_PRESETS: readonly MatchPresetDef[] = [
     rules: {
       picksPerPlayer: 4,
       cleanFirstRound: false,
-      roundTimerSeconds: 45,
+      roundTimerSeconds: 60,
       cardsPerDraft: 8,
       playerJumps: 3,
       conflictPolicy: 'REPLACE',
@@ -361,7 +361,7 @@ export const MATCH_PRESETS: readonly MatchPresetDef[] = [
     rules: {
       picksPerPlayer: 1,
       cleanFirstRound: true,
-      roundTimerSeconds: 50,
+      roundTimerSeconds: 65,
       cardsPerDraft: 2,
       playerJumps: 1,
       conflictPolicy: 'BLOCK',

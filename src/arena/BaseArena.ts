@@ -582,7 +582,7 @@ export class BaseArena implements ArenaRuntimeView {
     const t = this.tiles[tileIndex];
     if (!t || t.info.state !== 'solid') return;
     t.info.state = 'cracking';
-    t.info.timer = 0.62;
+    t.info.timer = 0.90;
     t.material.color.setHex(0xff6b35);
     t.material.emissive.setHex(0x8a2300);
   }
