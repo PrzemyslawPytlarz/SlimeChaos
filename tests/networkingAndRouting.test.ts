@@ -31,6 +31,8 @@ import { generateQrMatrix, renderQrCodeSvg } from '../src/ui/QrCodeSvg';
 class MockDataChannel implements NetDataChannelLike {
   public open = false;
   public partner: MockDataChannel | null = null;
+  public dataChannel = { bufferedAmount: 0 };
+  public sentCount = 0;
   private handlers: Record<string, Array<(arg?: unknown) => void>> = {};
 
   constructor(
@@ -49,6 +51,7 @@ class MockDataChannel implements NetDataChannelLike {
 
   public send(data: unknown): void {
     if (!this.open || !this.partner || !this.partner.open) return;
+    this.sentCount++;
     // Deep-clone to mimic JSON/structured WebRTC wire serialization
     const wire = JSON.parse(JSON.stringify(data));
     this.partner.emit('data', wire);
@@ -633,6 +636,190 @@ describe('PeerJS Host/Client Lifecycle, TV Mode, Codex Sync, Remote Inputs & Aut
     expect(phoneClient.latestControllerState?.draftStage).toBe('CARD_LOCKED');
 
     pcClient.disconnect();
+    phoneClient.disconnect();
+    host.stopHosting();
+    match.teardownRound();
+  });
+
+  it('recovers dropped UDP jump/action presses via monotonic seq counters, throttles duplicate idle inputs, respects backpressure, and extrapolates remote movement', async () => {
+    // 1. InputProvider recovers jump/action when the first UDP packet containing jumpPressed=true is lost
+    const inp = new InputProvider();
+    // Simulate packet #1 (jumpSeq: 1, jumpPressed: true) dropped over Wi-Fi; packet #2 arrives with jumpPressed: false, jumpSeq: 1
+    inp.setRemoteInput(
+      1,
+      { moveX: 0.5, moveZ: 0, jumpHeld: true, jumpPressed: false, actionHeld: false, actionPressed: false },
+      { jumpSeq: 1, actionSeq: 0 }
+    );
+    expect(inp.pollSlot('remote', 1).jumpPressed).toBe(true);
+    inp.endTick();
+    // Subsequent packet with the SAME jumpSeq: 1 must NOT double-trigger jump!
+    inp.setRemoteInput(
+      1,
+      { moveX: 0.5, moveZ: 0, jumpHeld: true, jumpPressed: false, actionHeld: false, actionPressed: false },
+      { jumpSeq: 1, actionSeq: 0 }
+    );
+    expect(inp.pollSlot('remote', 1).jumpPressed).toBe(false);
+    // New actionSeq: 1 recovers a dropped action press cleanly
+    inp.setRemoteInput(
+      1,
+      { moveX: 0.5, moveZ: 0, jumpHeld: false, jumpPressed: false, actionHeld: true, actionPressed: false },
+      { jumpSeq: 1, actionSeq: 1 }
+    );
+    expect(inp.pollSlot('remote', 1).actionPressed).toBe(true);
+    inp.endTick();
+
+    // 2. NetworkClient throttles duplicate idle frames (no 120-240 Hz flooding!) while sending edges immediately
+    const mockNet = new MockPeerNetwork();
+    const scene = new THREE.Scene();
+    const cam = new ArenaCamera(16 / 9);
+    const audio = new AudioManager();
+    const hostCodex = new CodexPreferences();
+    const hostInput = new InputProvider();
+    const match = new MatchManager(RAPIER, scene, cam, contentRegistry, hostCodex, audio);
+    const host = new NetworkHost(match, hostInput, mockNet.factory);
+    host.startHosting('L8NC');
+    match.goToLobby();
+    await flushMicrotasks();
+
+    const phoneClient = new NetworkClient(mockNet.factory);
+    phoneClient.connect('L8NC', 'controller', 'FastPhone', {
+      unlikedModes: [],
+      unlikedMaps: [],
+      unlikedCards: [],
+    });
+    await flushMicrotasks();
+
+    const reliableCh = (phoneClient as unknown as { reliableConn: MockDataChannel }).reliableConn;
+    const beforeIdle = reliableCh.sentCount;
+    const idleFrame = {
+      moveX: 0,
+      moveZ: 0,
+      jumpHeld: false,
+      jumpPressed: false,
+      actionHeld: false,
+      actionPressed: false,
+    };
+    for (let i = 0; i < 20; i++) {
+      phoneClient.sendInput(idleFrame);
+    }
+    // Only the very first idle frame sends within the same millisecond; the 19 duplicates are throttled!
+    expect(reliableCh.sentCount - beforeIdle).toBe(1);
+
+    // Jump press sends immediately regardless of throttle!
+    phoneClient.sendInput({ ...idleFrame, jumpHeld: true, jumpPressed: true });
+    expect(reliableCh.sentCount - beforeIdle).toBe(2);
+    expect(hostInput.pollSlot('remote', phoneClient.assignedSlotId!).jumpPressed).toBe(true);
+
+    // 2b. Backpressure check: congested DataChannel (bufferedAmount > 24 KB) skips snapshot instead of queueing lag
+    const pcClient = new NetworkClient(mockNet.factory);
+    pcClient.connect('L8NC', 'game', 'CongestedPC', {
+      unlikedModes: [],
+      unlikedMaps: [],
+      unlikedCards: [],
+    });
+    await flushMicrotasks();
+    const hostBindings = (
+      host as unknown as { bindingsBySlot: Map<number, { reliableConn: MockDataChannel | null }> }
+    ).bindingsBySlot;
+    const pcHostSide = hostBindings.get(pcClient.assignedSlotId!)!.reliableConn!;
+    const beforeCongested = pcHostSide.sentCount;
+    pcHostSide.dataChannel.bufferedAmount = 32000;
+    host.tick(0.05);
+    expect(pcHostSide.sentCount).toBe(beforeCongested);
+    pcHostSide.dataChannel.bufferedAmount = 0;
+    host.tick(0.05);
+    expect(pcHostSide.sentCount).toBeGreaterThan(beforeCongested);
+    pcClient.disconnect();
+
+    // 3. RemoteGameRenderer extrapolates velocity ahead of stale snapshots and preserves HUD across delta snapshots
+    const remoteScene = new THREE.Scene();
+    const remoteCam = new ArenaCamera(16 / 9);
+    const remoteRenderer = new RemoteGameRenderer(remoteScene, remoteCam, contentRegistry, audio);
+    remoteRenderer.startRound({
+      type: 'H2C_ROUND_START',
+      modeId: 'sumo_knockout',
+      mapId: 'floating_courtyard',
+      activeCardIds: [],
+      playerSlots: [
+        { id: 0, name: 'Host', input: 'keyboard_p1' },
+        { id: 1, name: 'Guest', input: 'remote' },
+      ],
+      roundDuration: 55,
+      roundIndex: 1,
+      totalPlannedRounds: 5,
+      isSuddenDeath: false,
+    });
+    remoteRenderer.setEstimatedPing(50);
+
+    const baseSnap = {
+      tick: 1,
+      phase: 'ROUND_ACTIVE' as const,
+      elapsed: 1.0,
+      timeRemaining: 54.0,
+      players: [
+        {
+          id: 0 as const,
+          x: 0,
+          y: 0.52,
+          z: 0,
+          vx: 3.0,
+          vy: 0,
+          vz: 0,
+          yaw: Math.PI / 2,
+          alive: true,
+          grounded: true,
+          scale: 1,
+          hat: 'none' as const,
+          held: 'none' as const,
+          tint: null,
+          teamColor: null,
+          opacity: 1,
+          bubble: false,
+          bubbleColor: 0x00f5d4,
+          tag: null,
+          score: 0,
+          health: 100,
+          role: 'default',
+          actionCooldownRatio: 0,
+        },
+      ],
+      arena: { crates: [], movingPlatforms: [], lava: [-2, false] as [number, boolean] },
+      entities: {
+        projectiles: [],
+        mines: [],
+        pickups: [],
+        skyHazards: [],
+        fallingBlocks: [],
+        blackHole: { active: false, x: 0, z: 0 },
+        portalEdges: false,
+      },
+      modeVisuals: {},
+      hud: {
+        bannerText: 'GO!',
+        bannerColor: '#2ED573',
+        modeStatusText: 'SUMO',
+        actionLabel: null,
+        actionCooldownRatio: 0,
+        showStandings: false,
+        standings: [],
+        modeProgress: null,
+      },
+    };
+
+    remoteRenderer.applySnapshot(baseSnap);
+    for (let i = 0; i < 4; i++) {
+      remoteRenderer.update(0.016);
+    }
+    const posAfterPred = remoteRenderer.getRemotePlayerPosition(0)!;
+    // Moving at vx = 3.0 m/s -> extrapolated position advances smoothly ahead of x = 0 without overshooting wildly
+    expect(posAfterPred.x).toBeGreaterThan(0.08);
+    expect(posAfterPred.x).toBeLessThan(0.45);
+
+    // Apply delta snapshot WITHOUT hud -> latestSnapshot.hud must remain preserved!
+    remoteRenderer.applySnapshot({ ...baseSnap, tick: 2, hud: undefined });
+    expect(remoteRenderer.latestSnapshot?.hud?.modeStatusText).toBe('SUMO');
+
+    remoteRenderer.teardownRound();
     phoneClient.disconnect();
     host.stopHosting();
     match.teardownRound();

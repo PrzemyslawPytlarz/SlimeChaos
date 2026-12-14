@@ -116,7 +116,8 @@ export class DynamicControllerUI {
     private readonly netClient: NetworkClient,
     private readonly registry: ContentRegistry,
     private readonly onConnectRequest: (roomCode: string, nickname: string) => void,
-    private readonly onExitToMenu: () => void
+    private readonly onExitToMenu: () => void,
+    private readonly onImmediateInput?: () => void
   ) {}
 
   public activateFullscreenGuard(): void {
@@ -1124,6 +1125,7 @@ export class DynamicControllerUI {
         this.stickBaseEl.classList.add('active');
       }
       updateStickVisual(e.clientX - this.stickOriginX, e.clientY - this.stickOriginY);
+      this.onImmediateInput?.();
     });
 
     stickZone?.addEventListener('pointermove', (e) => {
@@ -1160,6 +1162,7 @@ export class DynamicControllerUI {
       this.touchMoveZ = 0;
       if (this.stickBaseEl) this.stickBaseEl.classList.remove('active');
       if (this.stickKnobEl) this.stickKnobEl.style.transform = 'translate(0px, 0px)';
+      this.onImmediateInput?.();
     };
     stickZone?.addEventListener('pointerup', releaseStick);
     stickZone?.addEventListener('pointercancel', releaseStick);
@@ -1173,12 +1176,14 @@ export class DynamicControllerUI {
       this.touchJumpQueued = true;
       jumpBtn.classList.add('pressed');
       this.vibrate(14);
+      this.onImmediateInput?.();
     });
     const releaseJump = (e: PointerEvent) => {
       if (e.pointerId !== this.jumpPointerId) return;
       this.jumpPointerId = null;
       this.touchJumpHeld = false;
       jumpBtn?.classList.remove('pressed');
+      this.onImmediateInput?.();
     };
     jumpBtn?.addEventListener('pointerup', releaseJump);
     jumpBtn?.addEventListener('pointercancel', releaseJump);
@@ -1201,12 +1206,14 @@ export class DynamicControllerUI {
       this.touchActionQueued = true;
       actionBtn.classList.add('pressed');
       this.vibrate(18);
+      this.onImmediateInput?.();
     });
     const releaseAction = (e: PointerEvent) => {
       if (e.pointerId !== this.actionPointerId) return;
       this.actionPointerId = null;
       this.touchActionHeld = false;
       actionBtn?.classList.remove('pressed');
+      this.onImmediateInput?.();
     };
     actionBtn?.addEventListener('pointerup', releaseAction);
     actionBtn?.addEventListener('pointercancel', releaseAction);

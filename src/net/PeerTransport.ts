@@ -439,8 +439,8 @@ class HybridBrowserPeer implements NetPeerLike {
       return proxy;
     }
 
-    // Probe same-browser tabs via BroadcastChannel for 160ms; if no local host replies,
-    // lazily open PeerJS WebRTC over the internet!
+    // Probe same-browser tabs via BroadcastChannel for 45ms; if no local host replies,
+    // lazily open PeerJS WebRTC over the internet without wasting extra handshake latency!
     const connId = `${this.localPeerId}-${Math.random().toString(36).slice(2, 9)}`;
     const bc = new BroadcastChannel(`ccp-local-${targetPeerId}`);
     this.clientBcs.push(bc);
@@ -479,7 +479,7 @@ class HybridBrowserPeer implements NetPeerLike {
         // Ignore
       }
       dialViaCloudPeer();
-    }, 160);
+    }, 45);
 
     bc.onmessage = (ev: MessageEvent<BcPacket>) => {
       const pkt = ev.data;
@@ -527,6 +527,9 @@ class HybridBrowserPeer implements NetPeerLike {
       },
       reliable,
       metadata,
+      get dataChannel() {
+        return getActiveImpl()?.dataChannel;
+      },
       send(data: unknown) {
         getActiveImpl()?.send(data);
       },

@@ -813,53 +813,62 @@ export class RoundController {
 
   public exportWorldSnapshot(
     tick: number,
-    phase: 'ROUND_INTRO' | 'ROUND_ACTIVE'
+    phase: 'ROUND_INTRO' | 'ROUND_ACTIVE',
+    options: { includeHud?: boolean; includeGrid?: boolean } = {}
   ): WorldNetSnapshot {
+    const includeHud = options.includeHud !== false;
+    const includeGrid = options.includeGrid !== false;
+    const q2 = (v: number) => Math.round(v * 100) * 0.01;
+    const q3 = (v: number) => Math.round(v * 1000) * 0.001;
     const modeAction = this.config.modeMeta.actionSpec;
     const baseCd = modeAction ? modeAction.cooldown : 2.5;
     const md = this.ctx.modeData;
 
     const modeVisuals: ModeVisualsNetSnapshot = {};
-    if (typeof md.ringRadius === 'number') modeVisuals.ringRadius = Number(md.ringRadius.toFixed(2));
+    if (typeof md.ringRadius === 'number') modeVisuals.ringRadius = q2(md.ringRadius);
     if (typeof md.beamX === 'number' && typeof md.beamZ === 'number') {
-      modeVisuals.beamX = Number(md.beamX.toFixed(2));
-      modeVisuals.beamZ = Number(md.beamZ.toFixed(2));
+      modeVisuals.beamX = q2(md.beamX);
+      modeVisuals.beamZ = q2(md.beamZ);
       modeVisuals.beamOvercharged = Boolean(md.beamOvercharged);
       if (md.beamState === 'aim' || md.beamState === 'charge' || md.beamState === 'fire') {
         modeVisuals.beamState = md.beamState;
       }
       if (typeof md.beamProgress === 'number') {
-        modeVisuals.beamProgress = Number(md.beamProgress.toFixed(3));
+        modeVisuals.beamProgress = q3(md.beamProgress);
       }
     }
-    if (typeof md.discoAngle === 'number') modeVisuals.discoAngle = Number(md.discoAngle.toFixed(3));
+    if (typeof md.discoAngle === 'number') modeVisuals.discoAngle = q3(md.discoAngle);
+    if (typeof md.discoSpeed === 'number') modeVisuals.discoSpeed = q2(md.discoSpeed);
     if (md.lightState === 'green' || md.lightState === 'yellow' || md.lightState === 'red') {
       modeVisuals.lightState = md.lightState;
     }
     if (typeof md.hillX === 'number' && typeof md.hillZ === 'number') {
-      modeVisuals.hillX = Number(md.hillX.toFixed(2));
-      modeVisuals.hillZ = Number(md.hillZ.toFixed(2));
+      modeVisuals.hillX = q2(md.hillX);
+      modeVisuals.hillZ = q2(md.hillZ);
       modeVisuals.hillRadius = typeof md.hillRadius === 'number' ? md.hillRadius : 2.5;
       modeVisuals.hillOwnerId =
         typeof md.hillOwnerId === 'number' ? (md.hillOwnerId as PlayerId) : null;
     }
 
-    return {
+    const snap: WorldNetSnapshot = {
       tick,
       phase,
-      elapsed: Number(this.ctx.elapsed.toFixed(2)),
-      timeRemaining: Number(this.ctx.timeRemaining.toFixed(2)),
+      elapsed: q2(this.ctx.elapsed),
+      timeRemaining: q2(this.ctx.timeRemaining),
       players: this.players.map((p) =>
         p.exportNetSnapshot(Math.min(1, p.actionCooldown / Math.max(0.2, baseCd)))
       ),
-      arena: this.arena.exportNetSnapshot(),
+      arena: this.arena.exportNetSnapshot(includeGrid),
       entities: this.entities.exportNetSnapshot(),
       modeVisuals,
-      hud: {
+    };
+    if (includeHud) {
+      snap.hud = {
         ...this.ctx.hud,
         standings: this.ctx.hud.standings.map((s) => ({ ...s })),
-      },
-    };
+      };
+    }
+    return snap;
   }
 
   public dispose(): void {

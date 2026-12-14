@@ -351,30 +351,32 @@ export class PlayerController implements PlayerRuntimeView {
   public exportNetSnapshot(actionCooldownRatio: number): PlayerNetSnapshot {
     const pos = this.getPosition();
     const vel = this.getVelocity();
+    const q2 = (v: number) => Math.round(v * 100) * 0.01;
+    const q3 = (v: number) => Math.round(v * 1000) * 0.001;
     return {
       id: this.id,
-      x: Number(pos.x.toFixed(3)),
-      y: Number(pos.y.toFixed(3)),
-      z: Number(pos.z.toFixed(3)),
-      vx: Number(vel.x.toFixed(2)),
-      vy: Number(vel.y.toFixed(2)),
-      vz: Number(vel.z.toFixed(2)),
-      yaw: Number(this.facingYaw.toFixed(3)),
+      x: q3(pos.x),
+      y: q3(pos.y),
+      z: q3(pos.z),
+      vx: q2(vel.x),
+      vy: q2(vel.y),
+      vz: q2(vel.z),
+      yaw: q3(this.facingYaw),
       alive: this.alive,
       grounded: this.isGrounded,
-      scale: Number(this.scaleMultiplier.toFixed(3)),
+      scale: q3(this.scaleMultiplier),
       hat: this.mesh.getHatType(),
       held: this.mesh.getHeldItemType(),
       tint: this.mesh.getBodyTint(),
       teamColor: this.teamColorHex,
-      opacity: Number(this.mesh.getOpacity().toFixed(2)),
+      opacity: q2(this.mesh.getOpacity()),
       bubble: this.mesh.isBubbleVisible(),
       bubbleColor: this.mesh.getBubbleColorHex(),
       tag: this.mesh.getOverheadTag(),
-      score: Number(this.score.toFixed(2)),
-      health: Number(this.health.toFixed(2)),
+      score: q2(this.score),
+      health: q2(this.health),
       role: this.role,
-      actionCooldownRatio: Number(actionCooldownRatio.toFixed(2)),
+      actionCooldownRatio: q2(actionCooldownRatio),
     };
   }
 

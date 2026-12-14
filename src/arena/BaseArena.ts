@@ -50,6 +50,7 @@ const COLOR_DROP_PALETTE = [
 ] as const;
 
 export const COLOR_DROP_COLORS = COLOR_DROP_PALETTE;
+const SCRATCH_QUAT = new THREE.Quaternion();
 
 export class BaseArena implements ArenaRuntimeView {
   public readonly id: string;
@@ -85,6 +86,7 @@ export class BaseArena implements ArenaRuntimeView {
   private safeColorIndex = 0;
   private safeColorHex = 0xff4757;
   private safeColorName = 'RED';
+  private netGridRevision = 0;
   private ambientLight: THREE.HemisphereLight | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
 
@@ -511,6 +513,7 @@ export class BaseArena implements ArenaRuntimeView {
     this.safeColorIndex = colorIndex;
     this.safeColorHex = colorHex;
     this.safeColorName = colorName;
+    this.netGridRevision++;
     if (this.billboardPanelMat) {
       this.billboardPanelMat.color.setHex(colorHex);
       this.billboardPanelMat.emissive.setHex(colorHex);
@@ -539,6 +542,7 @@ export class BaseArena implements ArenaRuntimeView {
   }
 
   public dropNonMatchingColorTiles(safeColorIndex: number): void {
+    this.netGridRevision++;
     for (const t of this.tiles) {
       if (t.info.colorIndex !== safeColorIndex) {
         t.info.state = 'fallen';
@@ -553,6 +557,7 @@ export class BaseArena implements ArenaRuntimeView {
   }
 
   public restoreAllColorTiles(): void {
+    this.netGridRevision++;
     for (const t of this.tiles) {
       t.info.state = 'solid';
       t.info.timer = 0;
@@ -585,13 +590,21 @@ export class BaseArena implements ArenaRuntimeView {
     t.info.timer = 0.90;
     t.material.color.setHex(0xff6b35);
     t.material.emissive.setHex(0x8a2300);
+    this.netGridRevision++;
   }
 
   public paintTile(tileIndex: number, playerId: PlayerId, colorHex: number): void {
     const t = this.tiles[tileIndex];
     if (!t) return;
+    if (t.info.ownerId !== playerId) {
+      this.netGridRevision++;
+    }
     t.info.ownerId = playerId;
     t.material.color.setHex(colorHex);
+  }
+
+  public getNetGridRevision(): number {
+    return this.netGridRevision;
   }
 
   public setLavaHeight(y: number, active: boolean): void {
@@ -616,42 +629,37 @@ export class BaseArena implements ArenaRuntimeView {
     this.lavaMesh.position.y = y;
   }
 
-  public exportNetSnapshot(): ArenaNetSnapshot {
+  public exportNetSnapshot(includeGrid = true): ArenaNetSnapshot {
+    const q3 = (v: number) => Math.round(v * 1000) * 0.001;
     const snap: ArenaNetSnapshot = {
       crates: this.crates.map((c) => {
         const p = c.group.position;
         const q = c.group.quaternion;
-        return [
-          Number(p.x.toFixed(3)),
-          Number(p.y.toFixed(3)),
-          Number(p.z.toFixed(3)),
-          Number(q.x.toFixed(3)),
-          Number(q.y.toFixed(3)),
-          Number(q.z.toFixed(3)),
-          Number(q.w.toFixed(3)),
-        ];
+        return [q3(p.x), q3(p.y), q3(p.z), q3(q.x), q3(q.y), q3(q.z), q3(q.w)];
       }),
       movingPlatforms: this.movingPlatforms.map((mp) => [
-        Number(mp.currentPos.x.toFixed(3)),
-        Number(mp.currentPos.y.toFixed(3)),
-        Number(mp.currentPos.z.toFixed(3)),
+        q3(mp.currentPos.x),
+        q3(mp.currentPos.y),
+        q3(mp.currentPos.z),
       ]),
-      lava: [Number(this.lavaY.toFixed(3)), this.lavaActive],
+      lava: [q3(this.lavaY), this.lavaActive],
     };
 
-    if (this.gridType === 'crumble7') {
-      snap.crumbleStates = this.tiles.map((t) =>
-        t.info.state === 'fallen' ? 2 : t.info.state === 'cracking' ? 1 : 0
-      );
-    } else if (this.gridType === 'colorDrop6') {
-      snap.colorDrop = {
-        fallenMask: this.tiles.map((t) => (t.info.state === 'fallen' ? 1 : 0)),
-        safeColorIndex: this.safeColorIndex,
-        safeColorHex: this.safeColorHex,
-        safeColorName: this.safeColorName,
-      };
-    } else if (this.gridType === 'paint8') {
-      snap.paintOwners = this.tiles.map((t) => (t.info.ownerId === null ? -1 : t.info.ownerId));
+    if (includeGrid) {
+      if (this.gridType === 'crumble7') {
+        snap.crumbleStates = this.tiles.map((t) =>
+          t.info.state === 'fallen' ? 2 : t.info.state === 'cracking' ? 1 : 0
+        );
+      } else if (this.gridType === 'colorDrop6') {
+        snap.colorDrop = {
+          fallenMask: this.tiles.map((t) => (t.info.state === 'fallen' ? 1 : 0)),
+          safeColorIndex: this.safeColorIndex,
+          safeColorHex: this.safeColorHex,
+          safeColorName: this.safeColorName,
+        };
+      } else if (this.gridType === 'paint8') {
+        snap.paintOwners = this.tiles.map((t) => (t.info.ownerId === null ? -1 : t.info.ownerId));
+      }
     }
 
     return snap;
@@ -668,7 +676,8 @@ export class BaseArena implements ArenaRuntimeView {
       c.group.position.x += (x - c.group.position.x) * lerpAlpha;
       c.group.position.y += (y - c.group.position.y) * lerpAlpha;
       c.group.position.z += (z - c.group.position.z) * lerpAlpha;
-      c.group.quaternion.slerp(new THREE.Quaternion(qx, qy, qz, qw), lerpAlpha);
+      SCRATCH_QUAT.set(qx, qy, qz, qw);
+      c.group.quaternion.slerp(SCRATCH_QUAT, lerpAlpha);
     }
 
     for (let i = 0; i < this.movingPlatforms.length && i < snap.movingPlatforms.length; i++) {
@@ -1132,6 +1141,7 @@ export class BaseArena implements ArenaRuntimeView {
           t.info.state = 'fallen';
           t.info.timer = 0;
           t.mesh.visible = false;
+          this.netGridRevision++;
           if (t.rigidBody) {
             t.rigidBody.setNextKinematicTranslation({ x: t.info.x, y: -30, z: t.info.z });
           }

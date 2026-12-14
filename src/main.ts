@@ -255,7 +255,18 @@ async function bootstrap(): Promise<void> {
     netClient,
     contentRegistry,
     (code, nickname) => connectAsController(code, nickname),
-    () => goHome()
+    () => goHome(),
+    () => {
+      if (appMode !== 'controller' || netClient.status !== 'connected') return;
+      const st = netClient.latestControllerState;
+      if (
+        st &&
+        (st.phase === 'ROUND_INTRO' || st.phase === 'ROUND_ACTIVE' || st.phase === 'LOBBY')
+      ) {
+        const frame = controllerUI.sampleCombinedInput(inputProvider);
+        netClient.sendInput(frame, true);
+      }
+    }
   );
 
   const remoteGameUI = new RemoteGameUI(
@@ -354,6 +365,7 @@ async function bootstrap(): Promise<void> {
       }
     },
     onPingUpdate: (pingMs) => {
+      remoteRenderer.setEstimatedPing(pingMs);
       if (appMode === 'remote_game' && netClient.latestRoomState?.phase === 'LOBBY') {
         remoteGameUI.updatePing(uiRoot, pingMs);
       }
@@ -716,6 +728,7 @@ async function bootstrap(): Promise<void> {
           remoteGameUI.updateLobbyProximityPrompt(uiRoot, near);
           if (frame.actionPressed && near) {
             remoteGameUI.openLobbyStation(near);
+            remoteRenderer.setLocalControlHint(netClient.assignedSlotId, 0, 0);
             netClient.sendInput({
               moveX: 0,
               moveZ: 0,
@@ -725,11 +738,13 @@ async function bootstrap(): Promise<void> {
               actionPressed: false,
             });
           } else {
+            remoteRenderer.setLocalControlHint(netClient.assignedSlotId, frame.moveX, frame.moveZ);
             netClient.sendInput(frame);
           }
           inputProvider.endTick();
           consumedTick = true;
         } else {
+          remoteRenderer.setLocalControlHint(netClient.assignedSlotId, 0, 0);
           netClient.sendInput({
             moveX: 0,
             moveZ: 0,
@@ -746,6 +761,7 @@ async function bootstrap(): Promise<void> {
         (room?.phase === 'ROUND_INTRO' || room?.phase === 'ROUND_ACTIVE')
       ) {
         const frame = inputProvider.pollPrimaryLocal();
+        remoteRenderer.setLocalControlHint(netClient.assignedSlotId, frame.moveX, frame.moveZ);
         netClient.sendInput(frame);
         inputProvider.endTick();
         consumedTick = true;

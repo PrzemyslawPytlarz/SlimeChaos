@@ -90,6 +90,8 @@ export interface EntitiesNetSnapshot {
     x: number;
     y: number;
     z: number;
+    vx?: number;
+    vz?: number;
     radius: number;
     colorHex: number;
   }>;
@@ -141,6 +143,7 @@ export interface ModeVisualsNetSnapshot {
   beamState?: 'aim' | 'charge' | 'fire';
   beamProgress?: number;
   discoAngle?: number;
+  discoSpeed?: number;
   lightState?: 'green' | 'yellow' | 'red';
   hillX?: number;
   hillZ?: number;
@@ -191,7 +194,7 @@ export interface WorldNetSnapshot {
   arena: ArenaNetSnapshot;
   entities: EntitiesNetSnapshot;
   modeVisuals: ModeVisualsNetSnapshot;
-  hud: RoundHudOverlayState;
+  hud?: RoundHudOverlayState;
 }
 
 // ===== DISCRETE EVENTS (VFX / SFX / Haptics) =====
@@ -334,6 +337,8 @@ export type ClientToHostMessage =
       type: 'C2H_INPUT';
       seq: number;
       frame: PlayerInputFrame;
+      jumpSeq?: number;
+      actionSeq?: number;
     }
   | {
       type: 'C2H_LOBBY_UPDATE';
@@ -421,6 +426,7 @@ export interface NetDataChannelLike {
   readonly open: boolean;
   readonly reliable?: boolean;
   readonly metadata?: unknown;
+  readonly dataChannel?: { readonly bufferedAmount?: number };
   send(data: unknown): void;
   close(): void;
   on(event: 'open', cb: () => void): void;

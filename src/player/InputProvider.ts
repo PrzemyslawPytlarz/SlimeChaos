@@ -34,6 +34,8 @@ export class InputProvider {
   private prevGamepadButtons: Map<number, boolean[]> = new Map();
   private navRepeatTimers: Map<string, number> = new Map();
   private remoteInputs: Map<PlayerId, PlayerInputFrame> = new Map();
+  private remoteJumpSeqs: Map<PlayerId, number> = new Map();
+  private remoteActionSeqs: Map<PlayerId, number> = new Map();
   private globalKeyHandlers: Set<(code: string, e: KeyboardEvent) => void> = new Set();
   private keyCaptureHandler: ((code: string, e: KeyboardEvent) => void) | null = null;
   private gameplaySuspended = false;
@@ -145,28 +147,60 @@ export class InputProvider {
     return false;
   }
 
-  public setRemoteInput(playerId: PlayerId, incoming: PlayerInputFrame): void {
+  public setRemoteInput(
+    playerId: PlayerId,
+    incoming: PlayerInputFrame,
+    seqs?: { jumpSeq?: number; actionSeq?: number }
+  ): void {
     const existing = this.remoteInputs.get(playerId);
     const len = Math.hypot(incoming.moveX, incoming.moveZ);
     const moveX = len > 1 ? incoming.moveX / len : incoming.moveX;
     const moveZ = len > 1 ? incoming.moveZ / len : incoming.moveZ;
+
+    let seqJumpTriggered = false;
+    if (typeof seqs?.jumpSeq === 'number' && Number.isFinite(seqs.jumpSeq)) {
+      const prevJumpSeq = this.remoteJumpSeqs.get(playerId) ?? 0;
+      if (seqs.jumpSeq > prevJumpSeq) {
+        this.remoteJumpSeqs.set(playerId, seqs.jumpSeq);
+        seqJumpTriggered = true;
+      } else if (seqs.jumpSeq < prevJumpSeq) {
+        // Client reconnected with reset counter
+        this.remoteJumpSeqs.set(playerId, seqs.jumpSeq);
+      }
+    }
+
+    let seqActionTriggered = false;
+    if (typeof seqs?.actionSeq === 'number' && Number.isFinite(seqs.actionSeq)) {
+      const prevActionSeq = this.remoteActionSeqs.get(playerId) ?? 0;
+      if (seqs.actionSeq > prevActionSeq) {
+        this.remoteActionSeqs.set(playerId, seqs.actionSeq);
+        seqActionTriggered = true;
+      } else if (seqs.actionSeq < prevActionSeq) {
+        this.remoteActionSeqs.set(playerId, seqs.actionSeq);
+      }
+    }
+
     this.remoteInputs.set(playerId, {
       moveX: Number.isFinite(moveX) ? moveX : 0,
       moveZ: Number.isFinite(moveZ) ? moveZ : 0,
       jumpHeld: Boolean(incoming.jumpHeld),
-      // Latch edge-triggered presses until consumed by fixed physics tick
-      jumpPressed: Boolean(incoming.jumpPressed || existing?.jumpPressed),
+      // Latch edge-triggered presses until consumed by fixed physics tick (and recover via UDP seq counters!)
+      jumpPressed: Boolean(incoming.jumpPressed || seqJumpTriggered || existing?.jumpPressed),
       actionHeld: Boolean(incoming.actionHeld),
-      actionPressed: Boolean(incoming.actionPressed || existing?.actionPressed),
+      actionPressed: Boolean(incoming.actionPressed || seqActionTriggered || existing?.actionPressed),
     });
   }
 
   public clearRemoteInput(playerId: PlayerId): void {
     this.remoteInputs.delete(playerId);
+    this.remoteJumpSeqs.delete(playerId);
+    this.remoteActionSeqs.delete(playerId);
   }
 
   public clearAllRemoteInputs(): void {
     this.remoteInputs.clear();
+    this.remoteJumpSeqs.clear();
+    this.remoteActionSeqs.clear();
   }
 
   /**

@@ -10,6 +10,7 @@ import {
 import { AudioManager } from '../core/AudioManager';
 import { ContentRegistry } from '../core/ContentRegistry';
 import { getArenaScaleForPlayerCount } from '../core/MatchSettings';
+import type { RoundHudOverlayState } from '../core/RoundContext';
 import { getSlimeColor, PlayerId, PlayerSlotConfig } from '../core/types';
 import { ArenaEntities } from '../match/ArenaEntities';
 import {
@@ -63,6 +64,7 @@ interface RemoteLobbyVisual {
  */
 export class RemoteGameRenderer {
   public latestSnapshot: WorldNetSnapshot | null = null;
+  public latestHud: RoundHudOverlayState | null = null;
   public currentModeId = 'sumo_knockout';
   public currentMapId = 'floating_courtyard';
   public activeCardIds: string[] = [];
@@ -76,6 +78,13 @@ export class RemoteGameRenderer {
   private lobbyPlayers: Map<PlayerId, RemoteLobbyVisual> = new Map();
   private lobbyElapsed = 0;
   private lastLobbyTick = -1;
+  private lobbySnapshotAgeSec = 0;
+  private snapshotAgeSec = 0;
+  private estimatedPingMs = 0;
+  private localSlotId: PlayerId | null = null;
+  private localMoveX = 0;
+  private localMoveZ = 0;
+  private discoSpeed = 0;
   private players: Map<PlayerId, RemotePlayerVisual> = new Map();
   private playerColorHexMap: Map<PlayerId, number> = new Map();
   private modePropGroup: THREE.Group | null = null;
@@ -119,12 +128,29 @@ export class RemoteGameRenderer {
     return this.lobbyEnv !== null;
   }
 
+  public setEstimatedPing(pingMs: number): void {
+    this.estimatedPingMs = Number.isFinite(pingMs) ? Math.max(0, Math.min(400, pingMs)) : 0;
+  }
+
+  public setLocalControlHint(slotId: PlayerId | null, moveX: number, moveZ: number): void {
+    this.localSlotId = slotId;
+    this.localMoveX = Number.isFinite(moveX) ? moveX : 0;
+    this.localMoveZ = Number.isFinite(moveZ) ? moveZ : 0;
+  }
+
+  public getRemotePlayerPosition(slotId: PlayerId): { x: number; y: number; z: number } | null {
+    const rp = this.players.get(slotId);
+    if (!rp) return null;
+    return { x: rp.curX, y: rp.curY, z: rp.curZ };
+  }
+
   public applyLobbySnapshot(snap: LobbyWorldNetSnapshot): void {
     if (!this.lobbyEnv) this.mountLobby();
     if (snap.tick < this.lastLobbyTick && this.lastLobbyTick - snap.tick < 500) {
       return;
     }
     this.lastLobbyTick = snap.tick;
+    this.lobbySnapshotAgeSec = 0;
     if (this.lobbyEnv) {
       if (snap.ball) {
         this.lobbyEnv.setSoccerBallTransform(
@@ -259,7 +285,14 @@ export class RemoteGameRenderer {
     if (this.latestSnapshot && snap.tick < this.latestSnapshot.tick) {
       return; // Ignore out-of-order stale UDP packets
     }
-    this.latestSnapshot = snap;
+    if (snap.hud) {
+      this.latestHud = snap.hud;
+    }
+    this.latestSnapshot = snap.hud || !this.latestHud ? snap : { ...snap, hud: this.latestHud };
+    this.snapshotAgeSec = 0;
+    if (typeof snap.modeVisuals.discoSpeed === 'number') {
+      this.discoSpeed = snap.modeVisuals.discoSpeed;
+    }
 
     for (const ps of snap.players) {
       const rp = this.players.get(ps.id);
@@ -387,7 +420,14 @@ export class RemoteGameRenderer {
 
     if (this.lobbyEnv) {
       this.lobbyElapsed += clampedDt;
-      const alpha = Math.min(1, clampedDt * 22);
+      this.lobbySnapshotAgeSec = Math.min(0.085, this.lobbySnapshotAgeSec + clampedDt);
+      const lobbyLead = Math.min(
+        0.095,
+        this.lobbySnapshotAgeSec + Math.min(0.03, this.estimatedPingMs * 0.00035)
+      );
+      const otherAlpha = 1 - Math.exp(-34 * clampedDt);
+      const localAlpha = 1 - Math.exp(-42 * clampedDt);
+      const localInputMag = Math.hypot(this.localMoveX, this.localMoveZ);
       const rivalsList: Array<{
         id: PlayerId;
         x: number;
@@ -406,20 +446,32 @@ export class RemoteGameRenderer {
       for (const lp of this.lobbyPlayers.values()) {
         const t = lp.target;
         if (!t) continue;
-        const jumpDist = Math.hypot(t.x - lp.curX, t.y - lp.curY, t.z - lp.curZ);
+        const isLocal = lp.id === this.localSlotId;
+        const alpha = isLocal ? localAlpha : otherAlpha;
+        let predX = t.x + t.vx * lobbyLead;
+        let predZ = t.z + t.vz * lobbyLead;
+        const predY = t.grounded ? t.y : Math.max(0, t.y + t.vy * lobbyLead);
+        if (isLocal && localInputMag > 0.1) {
+          const nudge = Math.min(0.28, 0.05 + this.estimatedPingMs * 0.002);
+          predX += (this.localMoveX / Math.max(1, localInputMag)) * nudge;
+          predZ += (this.localMoveZ / Math.max(1, localInputMag)) * nudge;
+        }
+        const jumpDist = Math.hypot(predX - lp.curX, predY - lp.curY, predZ - lp.curZ);
         if (jumpDist > 3.0) {
           lp.curX = t.x;
           lp.curY = t.y;
           lp.curZ = t.z;
         } else {
-          lp.curX += (t.x - lp.curX) * alpha;
-          lp.curY += (t.y - lp.curY) * alpha;
-          lp.curZ += (t.z - lp.curZ) * alpha;
+          lp.curX += (predX - lp.curX) * alpha;
+          lp.curY += (predY - lp.curY) * alpha;
+          lp.curZ += (predZ - lp.curZ) * alpha;
         }
-        let dyaw = t.yaw - lp.curYaw;
+        const desiredYaw =
+          isLocal && localInputMag > 0.12 ? Math.atan2(this.localMoveX, this.localMoveZ) : t.yaw;
+        let dyaw = desiredYaw - lp.curYaw;
         while (dyaw > Math.PI) dyaw -= Math.PI * 2;
         while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-        lp.curYaw += dyaw * alpha;
+        lp.curYaw += dyaw * (isLocal ? Math.min(1, clampedDt * 30) : alpha);
 
         rivalsList.push({
           id: lp.id,
@@ -479,7 +531,14 @@ export class RemoteGameRenderer {
       return;
     }
 
-    const alpha = Math.min(1, clampedDt * 22);
+    this.snapshotAgeSec = Math.min(0.085, this.snapshotAgeSec + clampedDt);
+    const leadTime = Math.min(
+      0.095,
+      this.snapshotAgeSec + Math.min(0.035, this.estimatedPingMs * 0.0004)
+    );
+    const otherAlpha = 1 - Math.exp(-34 * clampedDt);
+    const localAlpha = 1 - Math.exp(-44 * clampedDt);
+    const localInputMag = Math.hypot(this.localMoveX, this.localMoveZ);
     const rivalSnapshots: Array<{
       id: PlayerId;
       x: number;
@@ -492,21 +551,34 @@ export class RemoteGameRenderer {
     for (const rp of this.players.values()) {
       const t = rp.target;
       if (!t || !t.alive) continue;
+      const isLocal = rp.id === this.localSlotId && t.role !== 'pilot';
+      const alpha = isLocal ? localAlpha : otherAlpha;
+      let predX = t.x + t.vx * leadTime;
+      let predZ = t.z + t.vz * leadTime;
+      const predY = t.grounded ? t.y : t.y + t.vy * leadTime;
+      if (isLocal && localInputMag > 0.1) {
+        const nudge = Math.min(0.32, 0.06 + this.estimatedPingMs * 0.0022);
+        predX += (this.localMoveX / Math.max(1, localInputMag)) * nudge;
+        predZ += (this.localMoveZ / Math.max(1, localInputMag)) * nudge;
+      }
+
       // Snap cleanly on teleports (Blink / Portal Edges / Respawn)
-      const jumpDist = Math.hypot(t.x - rp.curX, t.y - rp.curY, t.z - rp.curZ);
+      const jumpDist = Math.hypot(predX - rp.curX, predY - rp.curY, predZ - rp.curZ);
       if (jumpDist > 3.5) {
         rp.curX = t.x;
         rp.curY = t.y;
         rp.curZ = t.z;
       } else {
-        rp.curX += (t.x - rp.curX) * alpha;
-        rp.curY += (t.y - rp.curY) * alpha;
-        rp.curZ += (t.z - rp.curZ) * alpha;
+        rp.curX += (predX - rp.curX) * alpha;
+        rp.curY += (predY - rp.curY) * alpha;
+        rp.curZ += (predZ - rp.curZ) * alpha;
       }
-      let dyaw = t.yaw - rp.curYaw;
+      const desiredYaw =
+        isLocal && localInputMag > 0.12 ? Math.atan2(this.localMoveX, this.localMoveZ) : t.yaw;
+      let dyaw = desiredYaw - rp.curYaw;
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-      rp.curYaw += dyaw * alpha;
+      rp.curYaw += dyaw * (isLocal ? Math.min(1, clampedDt * 32) : alpha);
 
       rivalSnapshots.push({
         id: rp.id,
@@ -554,6 +626,10 @@ export class RemoteGameRenderer {
         focusZ += rp.curZ;
         aliveCount++;
       }
+    }
+
+    if (this.discoGroup && this.discoSpeed !== 0) {
+      this.discoGroup.rotation.y += this.discoSpeed * clampedDt;
     }
 
     if (this.entities && this.arena) {
@@ -817,6 +893,10 @@ export class RemoteGameRenderer {
 
   public teardownRound(): void {
     this.latestSnapshot = null;
+    this.latestHud = null;
+    this.snapshotAgeSec = 0;
+    this.lobbySnapshotAgeSec = 0;
+    this.discoSpeed = 0;
     this.clearModeVisuals();
     for (const lp of this.lobbyPlayers.values()) {
       lp.mesh.removeFromScene(this.scene);

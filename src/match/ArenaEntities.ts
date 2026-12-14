@@ -121,6 +121,7 @@ export class ArenaEntities implements ArenaEntitiesView {
   private nextPickupId = 1;
   private nextNetEntityId = 1;
   private remoteMirrors: Map<string, THREE.Object3D> = new Map();
+  private remoteProjectileVel: Map<string, { vx: number; vz: number }> = new Map();
 
   private blackHoleGroup: THREE.Group | null = null;
   private blackHoleActive = false;
@@ -1166,56 +1167,59 @@ export class ArenaEntities implements ArenaEntitiesView {
   }
 
   public exportNetSnapshot(): EntitiesNetSnapshot {
+    const q2 = (v: number) => Math.round(v * 100) * 0.01;
     return {
       projectiles: this.projectiles.map((p) => ({
         id: p.id,
         kind: p.kind,
-        x: Number(p.x.toFixed(2)),
-        y: Number(p.y.toFixed(2)),
-        z: Number(p.z.toFixed(2)),
-        radius: Number(p.radius.toFixed(2)),
+        x: q2(p.x),
+        y: q2(p.y),
+        z: q2(p.z),
+        vx: q2(p.vx),
+        vz: q2(p.vz),
+        radius: q2(p.radius),
         colorHex: p.colorHex,
       })),
       mines: this.mines.map((m) => ({
         id: m.id,
-        x: Number(m.x.toFixed(2)),
-        y: Number(m.y.toFixed(2)),
-        z: Number(m.z.toFixed(2)),
+        x: q2(m.x),
+        y: q2(m.y),
+        z: q2(m.z),
         armed: m.armTimer <= 0,
       })),
       pickups: this.pickups.map((pk) => ({
         id: pk.id,
         type: pk.type,
-        x: Number(pk.x.toFixed(2)),
-        y: Number(pk.y.toFixed(2)),
-        z: Number(pk.z.toFixed(2)),
+        x: q2(pk.x),
+        y: q2(pk.y),
+        z: q2(pk.z),
       })),
       skyHazards: this.skyHazards.map((h) => ({
         id: h.id,
         kind: h.kind,
-        x: Number(h.x.toFixed(2)),
-        z: Number(h.z.toFixed(2)),
-        timer: Number(h.timer.toFixed(2)),
-        duration: Number(h.duration.toFixed(2)),
-        radius: Number(h.radius.toFixed(2)),
+        x: q2(h.x),
+        z: q2(h.z),
+        timer: q2(h.timer),
+        duration: q2(h.duration),
+        radius: q2(h.radius),
         struck: h.struck,
       })),
       fallingBlocks: this.fallingBlocks.map((fb) => ({
         id: fb.id,
-        x: Number(fb.x.toFixed(2)),
-        z: Number(fb.z.toFixed(2)),
-        w: Number(fb.w.toFixed(2)),
-        h: Number(fb.h.toFixed(2)),
-        d: Number(fb.d.toFixed(2)),
-        timer: Number(fb.timer.toFixed(2)),
-        duration: Number(fb.duration.toFixed(2)),
+        x: q2(fb.x),
+        z: q2(fb.z),
+        w: q2(fb.w),
+        h: q2(fb.h),
+        d: q2(fb.d),
+        timer: q2(fb.timer),
+        duration: q2(fb.duration),
         landed: fb.landed,
         colorHex: fb.colorHex,
       })),
       blackHole: {
         active: this.blackHoleActive,
-        x: Number(this.blackHolePos.x.toFixed(2)),
-        z: Number(this.blackHolePos.z.toFixed(2)),
+        x: q2(this.blackHolePos.x),
+        z: q2(this.blackHolePos.z),
       },
       portalEdges: Boolean(this.portalGroup),
     };
@@ -1251,6 +1255,12 @@ export class ArenaEntities implements ArenaEntitiesView {
         this.remoteMirrors.set(key, obj);
       }
       obj.position.set(p.x, p.y, p.z);
+      if (typeof p.vx === 'number' && typeof p.vz === 'number') {
+        this.remoteProjectileVel.set(key, { vx: p.vx, vz: p.vz });
+        if (p.kind === 'laser' && Math.hypot(p.vx, p.vz) > 0.1) {
+          obj.rotation.y = Math.atan2(p.vx, p.vz);
+        }
+      }
     }
 
     // Mines
@@ -1449,6 +1459,7 @@ export class ArenaEntities implements ArenaEntitiesView {
       if (!seen.has(key)) {
         this.removeObject(obj);
         this.remoteMirrors.delete(key);
+        this.remoteProjectileVel.delete(key);
       }
     }
 
@@ -1504,6 +1515,15 @@ export class ArenaEntities implements ArenaEntitiesView {
       }
     }
 
+    // Smoothly extrapolate mirrored projectiles between snapshots at full 60/120 FPS
+    for (const [key, vel] of this.remoteProjectileVel) {
+      const obj = this.remoteMirrors.get(key);
+      if (obj) {
+        obj.position.x += vel.vx * dt;
+        obj.position.z += vel.vz * dt;
+      }
+    }
+
     if (this.blackHoleGroup && this.blackHoleActive) {
       this.blackHoleGroup.rotation.y += dt * 3.4;
     }
@@ -1533,6 +1553,7 @@ export class ArenaEntities implements ArenaEntitiesView {
     for (const g of this.gibs) this.removeObject(g.mesh);
     for (const obj of this.remoteMirrors.values()) this.removeObject(obj);
     this.remoteMirrors.clear();
+    this.remoteProjectileVel.clear();
     if (this.blackHoleGroup) {
       this.removeObject(this.blackHoleGroup);
       this.blackHoleGroup = null;

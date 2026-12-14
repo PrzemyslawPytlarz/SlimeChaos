@@ -75,6 +75,10 @@ export class NetworkClient {
   private reliableConn: NetDataChannelLike | null = null;
   private fastConn: NetDataChannelLike | null = null;
   private inputSeq = 0;
+  private jumpPressSeq = 0;
+  private actionPressSeq = 0;
+  private lastSentFrame: PlayerInputFrame | null = null;
+  private lastInputSendTimeMs = 0;
   private sessionToken = '';
   private playerName = 'Player';
   private preferredColorIndex?: number;
@@ -86,6 +90,7 @@ export class NetworkClient {
     unlikedCards: [],
   };
   private pingIntervalId: ReturnType<typeof setInterval> | null = null;
+  private pingInitTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private connectWatchdogId: ReturnType<typeof setTimeout> | null = null;
   private fastChannelTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -267,24 +272,97 @@ export class NetworkClient {
       this.peer = null;
     }
     this.assignedSlotId = null;
+    this.inputSeq = 0;
+    this.jumpPressSeq = 0;
+    this.actionPressSeq = 0;
+    this.lastSentFrame = null;
+    this.lastInputSendTimeMs = 0;
+    this.pingMs = 0;
     this.latestRoomState = null;
     this.latestControllerState = null;
     this.setStatus('idle', '');
   }
 
-  public sendInput(frame: PlayerInputFrame): void {
+  public getTransportStats(): { pingMs: number; usingFastChannel: boolean } {
+    return {
+      pingMs: this.pingMs,
+      usingFastChannel: Boolean(this.fastConn && this.fastConn.open),
+    };
+  }
+
+  /**
+   * Event-driven, rate-capped low-latency input transmission:
+   * - Sends immediately on Jump/Action presses, state edges, or direction changes.
+   * - Caps continuous high-refresh-rate frames (120/144/240 Hz monitors/phones) to <=60 Hz
+   *   and idles at 12 Hz to eliminate WebRTC DataChannel bufferbloat.
+   * - Attaches monotonic `jumpSeq` / `actionSeq` counters so even dropped UDP packets never lose a jump/shot.
+   */
+  public sendInput(frame: PlayerInputFrame, forceImmediate = false): void {
     if (this.status !== 'connected') return;
+
+    if (frame.jumpPressed) this.jumpPressSeq++;
+    if (frame.actionPressed) this.actionPressSeq++;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prev = this.lastSentFrame;
+    const isCriticalEdge = frame.jumpPressed || frame.actionPressed;
+    const buttonEdgeChanged =
+      !prev || prev.jumpHeld !== frame.jumpHeld || prev.actionHeld !== frame.actionHeld;
+    const stickMoved =
+      !prev ||
+      Math.abs(frame.moveX - prev.moveX) > 0.025 ||
+      Math.abs(frame.moveZ - prev.moveZ) > 0.025;
+    const isActive =
+      Math.abs(frame.moveX) > 0.01 ||
+      Math.abs(frame.moveZ) > 0.01 ||
+      frame.jumpHeld ||
+      frame.actionHeld;
+    const elapsedMs = now - this.lastInputSendTimeMs;
+
+    let shouldSend = forceImmediate || isCriticalEdge || buttonEdgeChanged;
+    if (!shouldSend && stickMoved && elapsedMs >= 12) {
+      shouldSend = true;
+    } else if (!shouldSend && isActive && elapsedMs >= 16) {
+      shouldSend = true;
+    } else if (!shouldSend && elapsedMs >= 83) {
+      shouldSend = true;
+    }
+
+    if (!shouldSend) return;
+
+    const conn =
+      this.fastConn && this.fastConn.open
+        ? this.fastConn
+        : this.reliableConn && this.reliableConn.open
+          ? this.reliableConn
+          : null;
+    if (!conn) return;
+
+    // Backpressure guard: drop non-critical heartbeats if the DataChannel queue is backed up
+    const buffered = conn.dataChannel?.bufferedAmount ?? 0;
+    if (buffered > 8192 && !isCriticalEdge && !buttonEdgeChanged && !forceImmediate) {
+      return;
+    }
+
     this.inputSeq++;
+    this.lastInputSendTimeMs = now;
+    this.lastSentFrame = {
+      moveX: frame.moveX,
+      moveZ: frame.moveZ,
+      jumpHeld: frame.jumpHeld,
+      jumpPressed: false,
+      actionHeld: frame.actionHeld,
+      actionPressed: false,
+    };
+
     const msg: ClientToHostMessage = {
       type: 'C2H_INPUT',
       seq: this.inputSeq,
       frame,
+      jumpSeq: this.jumpPressSeq,
+      actionSeq: this.actionPressSeq,
     };
-    if (this.fastConn && this.fastConn.open) {
-      this.safeSend(this.fastConn, msg);
-    } else if (this.reliableConn && this.reliableConn.open) {
-      this.safeSend(this.reliableConn, msg);
-    }
+    this.safeSend(conn, msg);
   }
 
   public sendLobbyUpdate(update: {
@@ -327,9 +405,9 @@ export class NetworkClient {
         this.latestRoomState = msg.roomState;
         this.setStatus('connected', `Connected as P${msg.assignedSlotId + 1}`);
         this.callbacks.onWelcome?.(msg.assignedSlotId, msg.reconnected, msg.roomState);
-        // For remote PCs (/game), optionally upgrade snapshots/inputs to a secondary UDP channel
-        // AFTER primary ICE handshake succeeds (never blocks or breaks primary connection!).
-        if (this.kind === 'game' && !this.fastConn && this.peer && !this.peer.destroyed) {
+        // Upgrade BOTH remote PCs (/game) AND phone controllers (/controller) to a secondary
+        // unordered UDP channel AFTER primary ICE handshake succeeds (eliminates Wi-Fi HoL stalls!).
+        if (!this.fastConn && this.peer && !this.peer.destroyed) {
           this.openOptionalFastChannel();
         }
         break;
@@ -384,7 +462,9 @@ export class NetworkClient {
 
       case 'H2C_PONG': {
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        this.pingMs = Math.max(1, Math.round(now - msg.t));
+        const sample = Math.max(1, Math.round(now - msg.t));
+        this.pingMs =
+          this.pingMs === 0 ? sample : Math.max(1, Math.round(this.pingMs * 0.65 + sample * 0.35));
         this.callbacks.onPingUpdate?.(this.pingMs);
         break;
       }
@@ -418,20 +498,35 @@ export class NetworkClient {
       } catch {
         this.fastConn = null;
       }
-    }, 350);
+    }, 120);
   }
 
   private startPingLoop(): void {
     this.stopPingLoop();
-    this.pingIntervalId = setInterval(() => {
-      if (this.reliableConn && this.reliableConn.open) {
+    const sendPing = () => {
+      const conn =
+        this.fastConn && this.fastConn.open
+          ? this.fastConn
+          : this.reliableConn && this.reliableConn.open
+            ? this.reliableConn
+            : null;
+      if (conn) {
         const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        this.safeSend(this.reliableConn, { type: 'C2H_PING', t });
+        this.safeSend(conn, { type: 'C2H_PING', t });
       }
-    }, 2500);
+    };
+    this.pingInitTimeoutId = setTimeout(() => {
+      this.pingInitTimeoutId = null;
+      if (this.status === 'connected') sendPing();
+    }, 250);
+    this.pingIntervalId = setInterval(sendPing, 2000);
   }
 
   private stopPingLoop(): void {
+    if (this.pingInitTimeoutId) {
+      clearTimeout(this.pingInitTimeoutId);
+      this.pingInitTimeoutId = null;
+    }
     if (this.pingIntervalId) {
       clearInterval(this.pingIntervalId);
       this.pingIntervalId = null;

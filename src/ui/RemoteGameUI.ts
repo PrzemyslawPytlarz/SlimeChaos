@@ -1181,6 +1181,7 @@ export class RemoteGameUI {
     const timerUrgent = timerSec <= 5 && room.phase === 'ROUND_ACTIVE';
     const me = snap?.players.find((p) => p.id === mySlotId);
     const myActionRatio = me?.actionCooldownRatio ?? hud?.actionCooldownRatio ?? 0;
+    const quantizedReadyPct = Math.round(((1 - myActionRatio) * 100) / 5) * 5;
 
     let topEventToastHtml = '';
     if (hud?.bannerText) {
@@ -1207,9 +1208,7 @@ export class RemoteGameUI {
           ${escapeHtml(localizedAction)}
           ${
             myActionRatio > 0.02
-              ? `<span style="margin-left:6px; font-size:15px; opacity:0.85;">${Math.round(
-                  (1 - myActionRatio) * 100
-                )}%</span>`
+              ? `<span style="margin-left:6px; font-size:15px; opacity:0.85;">${quantizedReadyPct}%</span>`
               : ''
           }
         </div>`

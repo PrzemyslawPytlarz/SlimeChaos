@@ -30,8 +30,11 @@ interface PeerSlotBinding {
   disconnectTimer: number;
 }
 
-const WORLD_SNAPSHOT_INTERVAL = 1 / 30; // 30 Hz smooth snapshots for /game PCs
+const WORLD_SNAPSHOT_INTERVAL_FAST = 1 / 50; // 50 Hz low-latency snapshots for <=4 players
+const WORLD_SNAPSHOT_INTERVAL_LARGE = 1 / 36; // 36 Hz balanced snapshots for 5..16 players
+const LOBBY_SNAPSHOT_INTERVAL = 1 / 40; // 40 Hz crisp walkable 3D lobby
 const CONTROLLER_STATE_INTERVAL = 1 / 12; // 12 Hz lightweight updates for /controller phones
+const MAX_FAST_CHANNEL_BUFFERED_BYTES = 24576; // Drop stale frames instead of queueing lag!
 
 export class NetworkHost {
   public roomCode = '';
@@ -50,6 +53,8 @@ export class NetworkHost {
   private worldSnapshotAcc = 0;
   private controllerStateAcc = 0;
   private snapshotTick = 0;
+  private lastHudSig = '';
+  private lastGridRev = -1;
   private lastDraftSyncKey = '';
   private lastRoundStartKey = '';
   private statusListeners: Set<() => void> = new Set();
@@ -212,6 +217,8 @@ export class NetworkHost {
     this.errorMessage = '';
     this.lastDraftSyncKey = '';
     this.lastRoundStartKey = '';
+    this.lastHudSig = '';
+    this.lastGridRev = -1;
     this.emitStatus();
   }
 
@@ -342,7 +349,10 @@ export class NetworkHost {
       case 'C2H_INPUT': {
         if (msg.seq >= binding.lastSeq || binding.lastSeq - msg.seq > 1000) {
           binding.lastSeq = msg.seq;
-          this.inputProvider.setRemoteInput(slotId, msg.frame);
+          this.inputProvider.setRemoteInput(slotId, msg.frame, {
+            jumpSeq: msg.jumpSeq,
+            actionSeq: msg.actionSeq,
+          });
         }
         break;
       }
@@ -638,6 +648,8 @@ export class NetworkHost {
         const roundKey = `${this.match.currentRoundIndex}:${this.match.currentModeId}:${this.match.currentMapId}:${this.match.isSuddenDeath}`;
         if (roundKey !== this.lastRoundStartKey) {
           this.lastRoundStartKey = roundKey;
+          this.lastHudSig = '';
+          this.lastGridRev = -1;
           for (const b of this.bindingsBySlot.values()) {
             if (b.info.connected && b.info.kind === 'game') {
               this.sendRoundStartToBinding(b);
@@ -723,22 +735,25 @@ export class NetworkHost {
         if (b.info.kind === 'game') {
           this.sendToBinding(b, { type: 'H2C_EVENTS', events: batch });
         } else {
-          // Only send personal haptics to controller phones
+          // Only send personal haptics to controller phones (prefer fast UDP channel for 0 HoL delay!)
           const haptics = batch.filter(
             (e) => e.type === 'haptic' && e.playerId === b.info.slotId
           );
           if (haptics.length > 0) {
-            this.sendToBinding(b, { type: 'H2C_EVENTS', events: haptics });
+            this.sendFastToBinding(b, { type: 'H2C_EVENTS', events: haptics }, true);
           }
         }
       }
     }
 
-    // 30 Hz compact snapshots to remote /game PCs (during active rounds AND walkable 3D Lobby!)
+    // Adaptive 40-50 Hz compact snapshots to remote /game PCs (during active rounds AND walkable 3D Lobby!)
     if (this.match.phase === 'LOBBY' && this.match.lobbyWorld) {
       this.worldSnapshotAcc += dt;
-      if (this.worldSnapshotAcc >= WORLD_SNAPSHOT_INTERVAL) {
-        this.worldSnapshotAcc = 0;
+      if (this.worldSnapshotAcc >= LOBBY_SNAPSHOT_INTERVAL) {
+        this.worldSnapshotAcc = Math.min(
+          LOBBY_SNAPSHOT_INTERVAL,
+          this.worldSnapshotAcc - LOBBY_SNAPSHOT_INTERVAL
+        );
         const hasGameClients = [...this.bindingsBySlot.values()].some(
           (b) => b.info.connected && b.info.kind === 'game'
         );
@@ -757,18 +772,30 @@ export class NetworkHost {
       (this.match.phase === 'ROUND_INTRO' || this.match.phase === 'ROUND_ACTIVE') &&
       this.match.roundController
     ) {
+      const rc = this.match.roundController;
+      const snapInterval =
+        rc.players.length <= 4 ? WORLD_SNAPSHOT_INTERVAL_FAST : WORLD_SNAPSHOT_INTERVAL_LARGE;
       this.worldSnapshotAcc += dt;
-      if (this.worldSnapshotAcc >= WORLD_SNAPSHOT_INTERVAL) {
-        this.worldSnapshotAcc = 0;
+      if (this.worldSnapshotAcc >= snapInterval) {
+        this.worldSnapshotAcc = Math.min(snapInterval, this.worldSnapshotAcc - snapInterval);
         const hasGameClients = [...this.bindingsBySlot.values()].some(
           (b) => b.info.connected && b.info.kind === 'game'
         );
         if (hasGameClients) {
           this.snapshotTick++;
-          const snapshot = this.match.roundController.exportWorldSnapshot(
-            this.snapshotTick,
-            this.match.phase
-          );
+          const isKeyframe = this.snapshotTick % 15 === 1;
+          const hud = rc.ctx.hud;
+          const hudSig = `${hud.bannerText ?? ''}|${hud.bannerColor}|${hud.modeStatusText ?? ''}|${hud.actionLabel ?? ''}|${Math.round(hud.actionCooldownRatio * 20)}|${hud.modeProgress ? `${Math.round(hud.modeProgress.ratio * 50)}:${hud.modeProgress.color}:${hud.modeProgress.urgent ? 1 : 0}` : ''}|${hud.standings.map((s) => `${s.playerId}:${s.displayValue}:${s.alive ? 1 : 0}`).join(',')}|${(hud.killFeed ?? []).map((k) => k.id).join(',')}`;
+          const gridRev = rc.arena.getNetGridRevision();
+          const includeHud = isKeyframe || hudSig !== this.lastHudSig;
+          const includeGrid = isKeyframe || gridRev !== this.lastGridRev;
+          this.lastHudSig = hudSig;
+          this.lastGridRev = gridRev;
+
+          const snapshot = rc.exportWorldSnapshot(this.snapshotTick, this.match.phase, {
+            includeHud,
+            includeGrid,
+          });
           const msg: HostToClientMessage = { type: 'H2C_WORLD_SNAPSHOT', snapshot };
           for (const b of this.bindingsBySlot.values()) {
             if (b.info.connected && b.info.kind === 'game') {
@@ -962,9 +989,13 @@ export class NetworkHost {
       ? (this.match.settings.players[ds.winnerPlayerId]?.name ?? `P${ds.winnerPlayerId + 1}`)
       : '';
 
-    const takenColorIndices = this.match.settings.players
-      .filter((s) => s.id !== slotId && s.input !== 'off')
-      .map((s) => s.colorIndex ?? s.id);
+    const inActiveRound =
+      this.match.phase === 'ROUND_ACTIVE' || this.match.phase === 'ROUND_INTRO';
+    const takenColorIndices = inActiveRound
+      ? []
+      : this.match.settings.players
+          .filter((s) => s.id !== slotId && s.input !== 'off')
+          .map((s) => s.colorIndex ?? s.id);
     const nearStation =
       this.match.phase === 'LOBBY' && this.match.lobbyWorld
         ? this.match.lobbyWorld.getNearStation(slotId)
@@ -977,7 +1008,7 @@ export class NetworkHost {
       colorIndex: slot?.colorIndex ?? slotId,
       hatId: sanitizeCosmeticHatId(slot?.hatId),
       eyeId: sanitizeEyeStyleId(slot?.eyeId),
-      unlockedHats: this.match.getUnlockedHats(slotId),
+      unlockedHats: inActiveRound ? undefined : this.match.getUnlockedHats(slotId),
       takenColorIndices,
       nearStation,
       phase: this.match.phase,
@@ -994,7 +1025,7 @@ export class NetworkHost {
       overheadTag: pView ? pView.getOverheadTag() : null,
       modeStatusText: rc ? rc.ctx.hud.modeStatusText : null,
       actionLabel,
-      actionCooldownRatio,
+      actionCooldownRatio: Math.round(actionCooldownRatio * 20) * 0.05,
       voteRemaining: Math.max(0, VOTES_PER_PLAYER - myVotePicks.length),
       activeTeamCount: this.match.getActiveTeamCount(),
       isTeamRound: this.match.currentRoundIsTeam,
@@ -1014,7 +1045,7 @@ export class NetworkHost {
           : [],
       lockedCardName: ds?.lockedCardName ?? '',
       lastRoundOutcome: this.match.phase === 'ROUND_END' ? this.match.lastRoundOutcome : null,
-      remotePlayers: this.getRemotePlayers(),
+      remotePlayers: inActiveRound ? [] : this.getRemotePlayers(),
     };
   }
 
@@ -1024,12 +1055,22 @@ export class NetworkHost {
     }
   }
 
-  private sendFastToBinding(b: PeerSlotBinding, msg: HostToClientMessage): void {
-    if (b.fastConn && b.fastConn.open) {
-      this.safeSend(b.fastConn, msg);
-    } else if (b.reliableConn && b.reliableConn.open) {
-      this.safeSend(b.reliableConn, msg);
+  private sendFastToBinding(
+    b: PeerSlotBinding,
+    msg: HostToClientMessage,
+    bypassBackpressure = false
+  ): void {
+    const conn =
+      b.fastConn && b.fastConn.open
+        ? b.fastConn
+        : b.reliableConn && b.reliableConn.open
+          ? b.reliableConn
+          : null;
+    if (!conn) return;
+    if (!bypassBackpressure && (conn.dataChannel?.bufferedAmount ?? 0) > MAX_FAST_CHANNEL_BUFFERED_BYTES) {
+      return;
     }
+    this.safeSend(conn, msg);
   }
 
   private safeSend(conn: NetDataChannelLike, msg: HostToClientMessage): void {
