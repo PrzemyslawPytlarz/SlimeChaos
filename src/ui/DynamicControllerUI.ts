@@ -17,6 +17,13 @@ import {
 import { ContentRegistry } from '../core/ContentRegistry';
 import { localizeInRoundText } from '../core/gameTextI18n';
 import { getLanguage, LanguageCode, setLanguage, SUPPORTED_LANGUAGES, t } from '../core/i18n';
+import {
+  canUseFullscreenApi,
+  exitControllerFullscreen,
+  isFullscreenActive,
+  isMobileTouchDevice,
+  requestControllerFullscreen,
+} from '../core/MobileFullscreen';
 import { sanitizeRoomCode } from '../core/Router';
 import { CHAOS_CATEGORY_COLORS, getSlimeColor, SLIME_COLORS } from '../core/types';
 import { encodeModeVote } from '../match/TeamAssignment';
@@ -43,6 +50,7 @@ export class DynamicControllerUI {
   private hatScrollTop = 0;
   private eyeScrollTop = 0;
   private colorScrollTop = 0;
+  private wardrobeShellScrollTop = 0;
   private menuOpen = false;
   private confirmDisconnect = false;
   private menuHost: HTMLElement | null = null;
@@ -73,6 +81,35 @@ export class DynamicControllerUI {
   private timerEl: HTMLElement | null = null;
 
   private wakeLockSentinel: { release: () => Promise<void> } | null = null;
+  private fullscreenGuardActive = false;
+  private fullscreenGestureBound = false;
+  private fullscreenChangeBound = false;
+
+  private readonly handleFirstFullscreenGesture = (): void => {
+    if (!this.fullscreenGuardActive) {
+      this.unbindFullscreenGesture();
+      return;
+    }
+    if (isFullscreenActive()) {
+      this.unbindFullscreenGesture();
+      return;
+    }
+    void requestControllerFullscreen().then((entered) => {
+      if (entered || isFullscreenActive()) {
+        this.unbindFullscreenGesture();
+      }
+    });
+  };
+
+  private readonly handleFullscreenChange = (): void => {
+    if (isFullscreenActive()) {
+      this.unbindFullscreenGesture();
+    }
+    if (this.lastContainer && this.connStatus === 'connected' && this.currentState) {
+      this.lastMenuKey = '';
+      this.syncCornerMenuOverlay(this.lastContainer);
+    }
+  };
 
   constructor(
     private readonly netClient: NetworkClient,
@@ -80,6 +117,60 @@ export class DynamicControllerUI {
     private readonly onConnectRequest: (roomCode: string, nickname: string) => void,
     private readonly onExitToMenu: () => void
   ) {}
+
+  public activateFullscreenGuard(): void {
+    this.fullscreenGuardActive = true;
+    this.bindFullscreenChange();
+    // Immediate attempt succeeds synchronously when triggered from a click (Join / Connect button)
+    void requestControllerFullscreen().then((entered) => {
+      if (entered || isFullscreenActive()) {
+        this.unbindFullscreenGesture();
+      }
+    });
+    // For direct QR code page loads (/controller/:CODE), arm first-tap fullscreen activation on mobile
+    if (!isFullscreenActive() && isMobileTouchDevice() && canUseFullscreenApi()) {
+      this.bindFullscreenGesture();
+    }
+  }
+
+  public deactivateFullscreenGuard(exitFullscreen = false): void {
+    this.fullscreenGuardActive = false;
+    this.unbindFullscreenGesture();
+    this.unbindFullscreenChange();
+    if (exitFullscreen) {
+      void exitControllerFullscreen();
+    }
+  }
+
+  private bindFullscreenGesture(): void {
+    if (this.fullscreenGestureBound || typeof document === 'undefined') return;
+    this.fullscreenGestureBound = true;
+    document.addEventListener('touchend', this.handleFirstFullscreenGesture, { capture: true, passive: true });
+    document.addEventListener('pointerup', this.handleFirstFullscreenGesture, { capture: true, passive: true });
+    document.addEventListener('click', this.handleFirstFullscreenGesture, { capture: true, passive: true });
+  }
+
+  private unbindFullscreenGesture(): void {
+    if (!this.fullscreenGestureBound || typeof document === 'undefined') return;
+    this.fullscreenGestureBound = false;
+    document.removeEventListener('touchend', this.handleFirstFullscreenGesture, { capture: true });
+    document.removeEventListener('pointerup', this.handleFirstFullscreenGesture, { capture: true });
+    document.removeEventListener('click', this.handleFirstFullscreenGesture, { capture: true });
+  }
+
+  private bindFullscreenChange(): void {
+    if (this.fullscreenChangeBound || typeof document === 'undefined') return;
+    this.fullscreenChangeBound = true;
+    document.addEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.handleFullscreenChange);
+  }
+
+  private unbindFullscreenChange(): void {
+    if (!this.fullscreenChangeBound || typeof document === 'undefined') return;
+    this.fullscreenChangeBound = false;
+    document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.handleFullscreenChange);
+  }
 
   public reset(): void {
     this.lastScreenKey = '';
@@ -288,6 +379,7 @@ export class DynamicControllerUI {
         }
         const nick = (nickEl?.value || 'Player').trim().slice(0, 16) || 'Player';
         saveNickname(nick);
+        void requestControllerFullscreen();
         this.onConnectRequest(code, nick);
       };
       container.querySelector('[data-ctrl-connect]')?.addEventListener('click', go);
@@ -509,6 +601,18 @@ export class DynamicControllerUI {
         });
       });
 
+      const ctrlShell = container.querySelector<HTMLElement>('.ctrl-shell.ctrl-scroll');
+      if (ctrlShell) {
+        ctrlShell.scrollTop = this.wardrobeShellScrollTop;
+        ctrlShell.addEventListener(
+          'scroll',
+          () => {
+            this.wardrobeShellScrollTop = ctrlShell.scrollTop;
+          },
+          { passive: true }
+        );
+      }
+
       const hatScroll = container.querySelector<HTMLElement>('.wardrobe-hat-scroll');
       if (hatScroll) {
         hatScroll.scrollTop = this.hatScrollTop;
@@ -566,6 +670,7 @@ export class DynamicControllerUI {
       container.querySelector('[data-ctrl-close-wardrobe]')?.addEventListener('click', () => {
         this.vibrate(14);
         this.lobbyWardrobeOpen = false;
+        this.wardrobeShellScrollTop = 0;
         this.wardrobe3D.unmount();
         this.lastScreenKey = '';
         this.render(container);
@@ -1146,7 +1251,9 @@ export class DynamicControllerUI {
     }
 
     const curLang = getLanguage();
-    const menuKey = `${this.menuOpen}:${this.confirmDisconnect}:${curLang}`;
+    const isFs = isFullscreenActive();
+    const fsSupported = canUseFullscreenApi();
+    const menuKey = `${this.menuOpen}:${this.confirmDisconnect}:${curLang}:${isFs}:${fsSupported}`;
     if (menuKey === this.lastMenuKey) return;
     this.lastMenuKey = menuKey;
 
@@ -1194,6 +1301,16 @@ export class DynamicControllerUI {
                   }).join('')}
                 </div>
               </div>
+
+              ${
+                fsSupported
+                  ? `
+                    <button class="btn btn-md btn-cyan" style="width:100%;" data-ctrl-toggle-fullscreen>
+                      ${isFs ? t('ctrl.exitFullscreen') : t('ctrl.enterFullscreen')}
+                    </button>
+                  `
+                  : ''
+              }
 
               <button class="btn btn-lg btn-coral" style="width:100%;" data-ctrl-menu-disconnect>
                 ${t('ctrl.disconnect')}
@@ -1243,6 +1360,19 @@ export class DynamicControllerUI {
         this.lastMenuKey = '';
         this.syncCornerMenuOverlay(container);
         this.render(container);
+      });
+    });
+
+    this.menuHost.querySelector('[data-ctrl-toggle-fullscreen]')?.addEventListener('click', () => {
+      this.vibrate(14);
+      const action = isFullscreenActive()
+        ? exitControllerFullscreen()
+        : requestControllerFullscreen({ force: true });
+      void action.finally(() => {
+        this.menuOpen = false;
+        this.confirmDisconnect = false;
+        this.lastMenuKey = '';
+        this.syncCornerMenuOverlay(container);
       });
     });
 

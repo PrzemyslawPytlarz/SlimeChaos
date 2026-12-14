@@ -2851,11 +2851,17 @@ textarea {
 .ctrl-shell {
   position: fixed;
   inset: 0;
+  height: 100vh;
+  height: 100dvh;
   background: radial-gradient(circle at 50% 25%, #232b54, #141830);
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  padding: 14px;
+  padding:
+    calc(14px + env(safe-area-inset-top, 0px))
+    calc(14px + env(safe-area-inset-right, 0px))
+    calc(14px + env(safe-area-inset-bottom, 0px))
+    calc(14px + env(safe-area-inset-left, 0px));
   gap: 12px;
 }
 
@@ -2866,7 +2872,13 @@ textarea {
 
 .ctrl-scroll {
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   align-items: center;
+}
+
+.ctrl-scroll > * {
+  flex-shrink: 0;
 }
 
 .ctrl-status-card {
@@ -2881,6 +2893,7 @@ textarea {
 .ctrl-card {
   width: 100%;
   max-width: 520px;
+  min-width: 0;
 }
 
 .ctrl-player-banner {
@@ -3093,6 +3106,8 @@ textarea {
 .ctrl-pad-root {
   position: fixed;
   inset: 0;
+  height: 100vh;
+  height: 100dvh;
   background: radial-gradient(circle at 50% 35%, #242d59, #13172e);
   display: flex;
   flex-direction: column;
@@ -3100,6 +3115,10 @@ textarea {
   touch-action: none;
   overscroll-behavior: none;
   overflow: hidden;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
 }
 
 .ctrl-pad-topbar {
@@ -3687,6 +3706,8 @@ textarea {
 }
 
 .wardrobe-slot-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -3702,8 +3723,8 @@ textarea {
 
 .ctrl-corner-menu-btn {
   position: fixed;
-  top: 7px;
-  right: 10px;
+  top: calc(7px + env(safe-area-inset-top, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
   width: 38px;
   height: 38px;
   border-radius: 11px;
@@ -3746,6 +3767,8 @@ textarea {
 }
 
 .wardrobe-slime-3d-box {
+  position: relative;
+  flex-shrink: 0;
   width: 170px;
   height: 150px;
   border-radius: 20px;
@@ -3753,6 +3776,7 @@ textarea {
   background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.92), rgba(214, 228, 255, 0.72));
   box-shadow: inset 0 -4px 0 rgba(23, 26, 43, 0.08);
   overflow: hidden;
+  contain: layout size style;
 }
 
 .lottery-slime-3d-box {
@@ -3809,11 +3833,27 @@ textarea {
 
 @media (max-width: 720px) {
   .wardrobe-eye-scroll {
-    max-height: min(34vh, 240px);
+    max-height: min(38vh, 260px);
   }
   .wardrobe-eye-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
+  }
+}
+
+/* On phone controller wardrobe, avoid competing nested scroll containers when height is tight */
+.ctrl-shell .wardrobe-hat-scroll,
+.ctrl-shell .wardrobe-eye-scroll,
+.ctrl-shell .wardrobe-color-scroll {
+  max-height: none;
+  overflow: visible;
+  padding: 2px 0 4px;
+}
+
+@media (max-height: 520px) {
+  .ctrl-shell .wardrobe-slime-3d-box {
+    width: 122px;
+    height: 108px;
   }
 }
 
@@ -3837,7 +3877,7 @@ textarea {
 
 @media (max-width: 680px) {
   .wardrobe-hat-grid-noscroll {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
 }
@@ -3848,6 +3888,8 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  min-width: 0;
+  overflow: hidden;
   padding: 6px 5px 7px;
   border-radius: 14px;
   border: 2.5px solid var(--border);
@@ -3881,6 +3923,8 @@ textarea {
 }
 
 .hat-3d-viewport {
+  position: relative;
+  flex-shrink: 0;
   width: 100%;
   height: 58px;
   border-radius: 9px;
@@ -3889,6 +3933,7 @@ textarea {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  contain: layout size style;
 }
 
 .hat-choice-btn.selected .hat-3d-viewport {

@@ -279,8 +279,12 @@ export class Wardrobe3DRenderer {
         for (const roe of roEntries) {
           const slot = this.slots.find((s) => s.element === roe.target);
           if (slot && roe.contentRect.width > 8 && roe.contentRect.height > 8) {
-            slot.width = Math.round(roe.contentRect.width);
-            slot.height = Math.round(roe.contentRect.height);
+            const nextW = Math.min(512, Math.round(roe.contentRect.width));
+            const nextH = Math.min(512, Math.round(roe.contentRect.height));
+            if (Math.abs(nextW - slot.width) >= 2 || Math.abs(nextH - slot.height) >= 2) {
+              slot.width = nextW;
+              slot.height = nextH;
+            }
           }
         }
       });
@@ -295,6 +299,8 @@ export class Wardrobe3DRenderer {
       if (clip) desired.add(clip);
       const screenScroll = slot.element.closest<HTMLElement>('.screen-scroll');
       if (screenScroll) desired.add(screenScroll);
+      const ctrlScroll = slot.element.closest<HTMLElement>('.ctrl-scroll');
+      if (ctrlScroll) desired.add(ctrlScroll);
     }
     for (const old of this.scrollTargets) {
       if (!desired.has(old)) {
@@ -318,6 +324,15 @@ export class Wardrobe3DRenderer {
   }
 
   private attachDestCanvas(element: HTMLElement, canvas: HTMLCanvasElement): void {
+    // Ensure `.wardrobe-slot-canvas { position: absolute; inset: 0; }` is always strictly anchored
+    // inside its own slot container and can never trigger flex/grid ResizeObserver loops.
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      if (window.getComputedStyle(element).position === 'static') {
+        element.style.position = 'relative';
+      }
+    } else if (!element.style.position) {
+      element.style.position = 'relative';
+    }
     if (canvas.parentElement !== element) {
       element.replaceChildren(canvas);
     }
@@ -338,8 +353,8 @@ export class Wardrobe3DRenderer {
     this.attachDestCanvas(entry.element, destCanvas);
 
     const initRect = entry.element.getBoundingClientRect();
-    const initW = initRect.width > 8 ? Math.round(initRect.width) : entry.kind === 'slime' ? 140 : 88;
-    const initH = initRect.height > 8 ? Math.round(initRect.height) : entry.kind === 'slime' ? 140 : 58;
+    const initW = Math.min(512, initRect.width > 8 ? Math.round(initRect.width) : entry.kind === 'slime' ? 140 : 88);
+    const initH = Math.min(512, initRect.height > 8 ? Math.round(initRect.height) : entry.kind === 'slime' ? 140 : 58);
 
     const hoverTarget = entry.element.closest('button') ?? entry.element;
 
@@ -504,10 +519,11 @@ export class Wardrobe3DRenderer {
       this.observer?.unobserve(slot.element);
       this.resizeObserver?.unobserve(slot.element);
       slot.element = newElement;
+      slot.visible = true;
       const rect = newElement.getBoundingClientRect();
       if (rect.width > 8 && rect.height > 8) {
-        slot.width = Math.round(rect.width);
-        slot.height = Math.round(rect.height);
+        slot.width = Math.min(512, Math.round(rect.width));
+        slot.height = Math.min(512, Math.round(rect.height));
       }
       this.observer?.observe(newElement);
       this.resizeObserver?.observe(newElement);

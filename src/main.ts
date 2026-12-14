@@ -103,6 +103,7 @@ async function bootstrap(): Promise<void> {
     netHost.stopHosting();
     netClient.disconnect();
     remoteRenderer.teardownRound();
+    controllerUI.deactivateFullscreenGuard(true);
     controllerUI.reset();
     remoteGameUI.reset();
     appMode = 'host_or_local';
@@ -204,6 +205,7 @@ async function bootstrap(): Promise<void> {
     match.teardownRound();
     match.teardownBackdropArena();
     codexUI.unmount();
+    controllerUI.deactivateFullscreenGuard(true);
     appMode = 'remote_game';
     activeRemoteGameCode = cleanCode;
     lastClientNick = nickname;
@@ -228,6 +230,7 @@ async function bootstrap(): Promise<void> {
     canvas.style.display = 'none';
     router.navigate({ page: 'controller', roomCode: cleanCode }, { silent: true });
     controllerUI.reset();
+    controllerUI.activateFullscreenGuard();
     netClient.connect(cleanCode, 'controller', nickname, codex.exportProfile(0), getSavedColorIndex(), getSavedHatId(), getSavedEyeId());
     controllerUI.setConnectionStatus(netClient.status, netClient.statusMessage);
     controllerUI.render(uiRoot, cleanCode);
@@ -461,6 +464,9 @@ async function bootstrap(): Promise<void> {
   });
 
   const applyRoute = (route: AppRoute) => {
+    if (route.page !== 'controller') {
+      controllerUI.deactivateFullscreenGuard(true);
+    }
     if (route.page === 'menu') {
       goHome();
       return;
@@ -519,6 +525,7 @@ async function bootstrap(): Promise<void> {
         activeControllerCode = '';
         canvas.style.display = 'none';
         controllerUI.reset();
+        controllerUI.activateFullscreenGuard();
         controllerUI.render(uiRoot, '');
       }
     }

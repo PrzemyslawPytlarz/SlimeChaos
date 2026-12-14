@@ -343,6 +343,8 @@ const EN_DICT = {
   'ctrl.connectingTo': 'CONNECTING TO ROOM {code}...',
   'ctrl.disconnected': 'DISCONNECTED',
   'ctrl.reconnect': 'RECONNECT',
+  'ctrl.enterFullscreen': 'FULLSCREEN',
+  'ctrl.exitFullscreen': 'EXIT FULLSCREEN',
 
   // In-round common banners
   'banner.getReady': 'GET READY!',
@@ -675,6 +677,8 @@ const PL_DICT: Record<TranslationKey, string> = {
   'ctrl.connectingTo': 'ŁĄCZENIE Z POKOJEM {code}...',
   'ctrl.disconnected': 'ROZŁĄCZONO',
   'ctrl.reconnect': 'POŁĄCZ PONOWNIE',
+  'ctrl.enterFullscreen': 'PEŁNY EKRAN',
+  'ctrl.exitFullscreen': 'WYJDŹ Z PEŁNEGO EKRANU',
 
   'banner.getReady': 'PRZYGOTUJ SIĘ!',
   'banner.go': 'START!',
@@ -1004,6 +1008,8 @@ const DE_DICT: Record<TranslationKey, string> = {
   'ctrl.connectingTo': 'VERBINDE MIT RAUM {code}...',
   'ctrl.disconnected': 'GETRENNT',
   'ctrl.reconnect': 'NEU VERBINDEN',
+  'ctrl.enterFullscreen': 'VOLLBILD',
+  'ctrl.exitFullscreen': 'VOLLBILD BEENDEN',
 
   'banner.getReady': 'MACH DICH BEREIT!',
   'banner.go': 'LOS!',
@@ -1333,6 +1339,8 @@ const ES_DICT: Record<TranslationKey, string> = {
   'ctrl.connectingTo': 'CONECTANDO A LA SALA {code}...',
   'ctrl.disconnected': 'DESCONECTADO',
   'ctrl.reconnect': 'RECONECTAR',
+  'ctrl.enterFullscreen': 'PANTALLA COMPLETA',
+  'ctrl.exitFullscreen': 'SALIR DE PANTALLA COMPLETA',
 
   'banner.getReady': '¡PREPÁRATE!',
   'banner.go': '¡YA!',

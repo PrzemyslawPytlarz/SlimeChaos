@@ -2,7 +2,7 @@
   "name": "Slime Chaos",
   "short_name": "Slime Chaos",
   "start_url": ".",
-  "display": "standalone",
+  "display": "fullscreen",
   "background_color": "#171a2b",
   "theme_color": "#171a2b",
   "icons": [
