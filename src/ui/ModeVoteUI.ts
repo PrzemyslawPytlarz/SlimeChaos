@@ -195,6 +195,7 @@ export class ModeVoteUI {
                     else if (pickedId === teamEntryId) teamVoterColors.push(pColor);
                   }
                 }
+                const totalVoterColors = [...ffaVoterColors, ...teamVoterColors];
                 const cursorsHere = slots.filter(
                   (s) =>
                     s.input !== 'bot' &&
@@ -216,9 +217,9 @@ export class ModeVoteUI {
                         : ''
                     }
                     ${
-                      !canTeam && ffaVoterColors.length > 0
+                      totalVoterColors.length > 0
                         ? `<div class="vote-picks-dots">
-                             ${ffaVoterColors
+                             ${totalVoterColors
                                .map(
                                  (css) =>
                                    `<span class="vote-pick-dot" style="background:${css};"></span>`

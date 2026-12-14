@@ -833,6 +833,7 @@ export class RemoteGameUI {
                     else if (pickedId === teamEntryId) teamVoterColors.push(css);
                   }
                 }
+                const totalVoterColors = [...ffaVoterColors, ...teamVoterColors];
                 const blocked = !isLiked;
                 const locked = remaining === 0;
                 return `
@@ -841,9 +842,9 @@ export class RemoteGameUI {
                     data-remote-vote="${m.id}"
                   >
                     ${
-                      !canTeam && ffaVoterColors.length > 0
+                      totalVoterColors.length > 0
                         ? `<div class="vote-picks-dots">
-                             ${ffaVoterColors
+                             ${totalVoterColors
                                .map(
                                  (css) => `<span class="vote-pick-dot" style="background:${css};"></span>`
                                )
@@ -851,16 +852,23 @@ export class RemoteGameUI {
                            </div>`
                         : ''
                     }
-                    <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor};">
-                      ${getModeIconSvg(m.id)}
-                    </div>
-                    <div style="font-size:13px; font-weight:900; line-height:1.15;">${localizeModeName(m)}</div>
-                    <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
-                      ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
-                    </div>
                     ${
                       canTeam
                         ? `
+                          <button
+                            class="ctrl-vote-card-hit"
+                            type="button"
+                            data-remote-vote-entry="${m.id}"
+                            ${blocked || locked ? 'disabled' : ''}
+                          >
+                            <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor};">
+                              ${getModeIconSvg(m.id)}
+                            </div>
+                            <div style="font-size:13px; font-weight:900; line-height:1.15;">${localizeModeName(m)}</div>
+                            <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
+                              ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
+                            </div>
+                          </button>
                           <div class="vote-variant-row">
                             <button
                               class="vote-variant-btn is-ffa"
@@ -894,7 +902,15 @@ export class RemoteGameUI {
                             </button>
                           </div>
                         `
-                        : ''
+                        : `
+                          <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor};">
+                            ${getModeIconSvg(m.id)}
+                          </div>
+                          <div style="font-size:13px; font-weight:900; line-height:1.15;">${localizeModeName(m)}</div>
+                          <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
+                            ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
+                          </div>
+                        `
                     }
                   </div>
                 `;
@@ -937,7 +953,9 @@ export class RemoteGameUI {
     });
 
     container.querySelectorAll<HTMLElement>('[data-remote-vote]').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button')) return;
         const modeId = el.dataset.remoteVote;
         if (modeId) submitRemoteEntry(modeId);
       });

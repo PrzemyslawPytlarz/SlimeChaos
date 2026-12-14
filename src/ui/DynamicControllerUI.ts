@@ -736,19 +736,36 @@ export class DynamicControllerUI {
                 const teamEntryId = encodeModeVote(m.id, true);
                 const ffaColors = dotsByMode[m.id] ?? [];
                 const teamColors = dotsByMode[teamEntryId] ?? [];
+                const totalColors = [...ffaColors, ...teamColors];
                 if (canTeam) {
                   return `
                     <div
                       class="vote-tile ctrl-vote-tile has-team-choice ${blocked ? 'blocked-for-active' : ''} ${locked ? 'vote-locked' : ''}"
                       ${!blocked && !locked ? `data-ctrl-vote-card="${m.id}"` : ''}
                     >
-                      <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor}; color:#fff;">
-                        ${getModeIconSvg(m.id)}
-                      </div>
-                      <div style="font-weight:900; font-size:13px; line-height:1.15; color:var(--ink);">${localizeModeName(m)}</div>
-                      <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
-                        ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
-                      </div>
+                      ${
+                        totalColors.length > 0
+                          ? `<div class="vote-picks-dots">
+                               ${totalColors
+                                 .map((css) => `<span class="vote-pick-dot" style="background:${css};"></span>`)
+                                 .join('')}
+                             </div>`
+                          : ''
+                      }
+                      <button
+                        class="ctrl-vote-card-hit"
+                        type="button"
+                        data-ctrl-vote="${m.id}"
+                        ${blocked || locked ? 'disabled' : ''}
+                      >
+                        <div class="svg-badge" style="width:44px; height:44px; min-width:44px; background:${m.accentColor}; color:#fff;">
+                          ${getModeIconSvg(m.id)}
+                        </div>
+                        <div style="font-weight:900; font-size:13px; line-height:1.15; color:var(--ink);">${localizeModeName(m)}</div>
+                        <div class="mini-pill" style="font-size:10px; background:${m.actionSpec ? '#FFE66D' : '#E6FAF0'};">
+                          ${blocked ? t('vote.unliked') : m.actionSpec ? localizeActionLabel(m.actionSpec.label) : t('vote.moveJump')}
+                        </div>
+                      </button>
                       <div class="vote-variant-row">
                         <button
                           class="vote-variant-btn is-ffa"
@@ -837,7 +854,9 @@ export class DynamicControllerUI {
         });
       });
       container.querySelectorAll<HTMLElement>('[data-ctrl-vote-card]').forEach((card) => {
-        card.addEventListener('click', () => {
+        card.addEventListener('click', (e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button')) return;
           const modeId = card.dataset.ctrlVoteCard;
           if (modeId && !locked) {
             this.vibrate(20);

@@ -4099,6 +4099,34 @@ textarea {
 /* ===== MODE VOTE FFA / TEAM CHOICE ON ONE CARD ===== */
 .vote-tile.has-team-choice {
   padding-bottom: 8px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ctrl-vote-card-hit {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ctrl-vote-card-hit:disabled {
+  cursor: inherit;
 }
 
 .vote-variant-row {
