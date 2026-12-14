@@ -29,8 +29,8 @@ export function normalizeBasePath(base: string): string {
 }
 
 /**
- * Resolves the effective root base path (always starting and ending with `/`, e.g. `/` or `/FriendsPartyGame/`).
- * - If an explicit absolute `configuredBase` (e.g. `/` or `/FriendsPartyGame/`) was provided, uses it directly.
+ * Resolves the effective root base path (always starting and ending with `/`, e.g. `/` or `/SlimeChaos/`).
+ * - If an explicit absolute `configuredBase` (e.g. `/` or `/SlimeChaos/`) was provided, uses it directly.
  * - If built with a portable relative base (`./`), auto-detects the real mount subpath at runtime:
  *   1) First from the loaded ES module URL (`.../assets/index-xxx.js`), which works even on unknown URLs.
  *   2) Fallback from `pathname` by locating the prefix before the first known app route segment.

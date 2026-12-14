@@ -6,7 +6,7 @@ function normalizeConfiguredBase(raw: string | undefined, isBuild: boolean): str
   const trimmed = raw?.trim();
   if (!trimmed) {
     // Portable relative base for production builds so the exact same dist/ works
-    // at /, /FriendsPartyGame/, custom domains, or any nested subpath without env vars.
+    // at /, /SlimeChaos/, custom domains, or any nested subpath without env vars.
     return isBuild ? './' : '/';
   }
   if (trimmed === '.' || trimmed === './') {
@@ -76,7 +76,7 @@ function buildSpaRedirectHtml(basePath: string): string {
  * Generates static folder index.html files (/host, /game, /join, /controller, /codex, /lobby),
  * a .nojekyll marker, and a GitHub Pages 404.html SPA redirect fallback so clean History API
  * deep links (/game/K7XM, /controller/K7XM, /join/K7XM) work seamlessly on both root domains
- * and project subpaths (/FriendsPartyGame/) without requiring VITE_BASE_PATH.
+ * and project subpaths (/SlimeChaos/) without requiring VITE_BASE_PATH.
  */
 function githubPagesSpaPlugin(basePath: string): Plugin {
   const staticRoutes = ['host', 'game', 'join', 'controller', 'codex', 'lobby'];
